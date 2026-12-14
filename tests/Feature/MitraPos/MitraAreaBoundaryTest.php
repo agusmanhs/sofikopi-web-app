@@ -7,6 +7,7 @@ use App\Models\User;
 use Database\Seeders\CafeLalloPosSeeder;
 use Database\Seeders\MitraPosMenuSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -58,9 +59,7 @@ class MitraAreaBoundaryTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider internalAreas
-     */
+        #[DataProvider('internalAreas')]
     public function test_mitra_kasir_and_owner_cannot_open_internal_areas(string $uri): void
     {
         foreach ([$this->kasir, $this->owner] as $user) {

@@ -4,9 +4,51 @@ on:
   push:
     branches:
       - main # Change this to your production branch (e.g., master or production)
+  # PR ke main hanya menjalankan job test; deploy tetap hanya untuk push ke main.
+  pull_request:
+    branches:
+      - main
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          extensions: mbstring, pdo_sqlite, gd, zip, intl, bcmath
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Build frontend assets
+        run: |
+          yarn install --frozen-lockfile
+          yarn build
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Prepare test environment
+        run: |
+          cp -n .env.example .env
+          php artisan key:generate
+
+      # phpunit.xml memaksa sqlite :memory: dan mematikan Telegram/Sentry.
+      - name: Run tests
+        run: php artisan test
+
   deploy:
+    needs: test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       # 1. Checkout the code from your repository

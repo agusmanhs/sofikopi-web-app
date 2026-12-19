@@ -13,6 +13,7 @@ class JenisIzinRequest extends BaseRequest
             'kode' => "nullable|string|max:20|unique:jenis_izins,kode,{$id}",
             'butuh_surat' => 'nullable|boolean',
             'max_hari' => 'nullable|integer|min:1',
+            'kuota_tahunan' => 'nullable|integer|min:1|max:366',
             'keterangan' => 'nullable|string',
             'is_aktif' => 'nullable|boolean',
         ];

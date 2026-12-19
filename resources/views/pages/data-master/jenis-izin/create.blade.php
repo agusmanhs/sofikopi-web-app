@@ -63,6 +63,17 @@
                      </div>
 
                      <div class="mb-3">
+                        <label class="form-label" for="kuota_tahunan">Kuota per Tahun (hari)</label>
+                        <input type="number" class="form-control @error('kuota_tahunan') is-invalid @enderror"
+                           id="kuota_tahunan" name="kuota_tahunan" value="{{ old('kuota_tahunan') }}" min="1" max="366">
+                        @error('kuota_tahunan')
+                           <div class="invalid-feedback">{{ $message }}</div>
+                        @enderror
+                        <small class="text-muted">Total hari per pegawai dalam satu tahun kalender. Kosongkan jika tidak
+                           dibatasi.</small>
+                     </div>
+
+                     <div class="mb-3">
                         <label class="form-label" for="keterangan">Keterangan</label>
                         <textarea class="form-control @error('keterangan') is-invalid @enderror" id="keterangan" name="keterangan"
                            rows="3" placeholder="Deskripsi jenis izin ini">{{ old('keterangan') }}</textarea>

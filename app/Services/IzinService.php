@@ -101,6 +101,12 @@ class IzinService extends BaseService
                     throw new \Exception("Maksimal izin {$jenisIzin->nama} adalah {$jenisIzin->max_hari} hari.");
                 }
             }
+
+            // Pending ikut dihitung agar kuota tidak bisa dilampaui lewat beberapa pengajuan
+            $this->assertKuotaTahunan($pegawaiId, $jenisIzin, $tglMulai, $tglSelesai, [
+                Izin::STATUS_PENDING,
+                Izin::STATUS_APPROVED,
+            ]);
         }
 
         // Check apakah butuh surat
@@ -225,6 +231,59 @@ class IzinService extends BaseService
     }
 
     /**
+     * Sisa kuota tahunan (hari kalender) pegawai untuk satu jenis izin.
+     * Null bila jenis izin tidak berkuota.
+     */
+    public function sisaKuota(int $pegawaiId, JenisIzin $jenisIzin, int $tahun, array $statuses = [Izin::STATUS_PENDING, Izin::STATUS_APPROVED]): ?int
+    {
+        if (! $jenisIzin->kuota_tahunan) {
+            return null;
+        }
+
+        $terpakai = Izin::where('pegawai_id', $pegawaiId)
+            ->where('jenis_izin_id', $jenisIzin->id)
+            ->whereIn('status_approval', $statuses)
+            ->whereDate('tgl_mulai', '<=', "{$tahun}-12-31")
+            ->whereDate('tgl_selesai', '>=', "{$tahun}-01-01")
+            ->get()
+            ->sum(fn (Izin $izin) => $this->hariDalamTahun($izin->tgl_mulai, $izin->tgl_selesai, $tahun));
+
+        return max(0, $jenisIzin->kuota_tahunan - $terpakai);
+    }
+
+    /**
+     * @throws \Exception
+     */
+    protected function assertKuotaTahunan(int $pegawaiId, JenisIzin $jenisIzin, Carbon $tglMulai, Carbon $tglSelesai, array $statuses): void
+    {
+        if (! $jenisIzin->kuota_tahunan) {
+            return;
+        }
+
+        for ($tahun = $tglMulai->year; $tahun <= $tglSelesai->year; $tahun++) {
+            $sisa = $this->sisaKuota($pegawaiId, $jenisIzin, $tahun, $statuses);
+            $diajukan = $this->hariDalamTahun($tglMulai, $tglSelesai, $tahun);
+
+            if ($diajukan > $sisa) {
+                throw new \Exception(
+                    "Sisa kuota {$jenisIzin->nama} tahun {$tahun} tinggal {$sisa} hari "
+                    ."(kuota {$jenisIzin->kuota_tahunan} hari), sedangkan pengajuan ini {$diajukan} hari."
+                );
+            }
+        }
+    }
+
+    protected function hariDalamTahun(Carbon $mulai, Carbon $selesai, int $tahun): int
+    {
+        $awalTahun = Carbon::create($tahun, 1, 1);
+        $akhirTahun = Carbon::create($tahun, 12, 31);
+        $dari = $mulai->copy()->startOfDay()->max($awalTahun);
+        $sampai = $selesai->copy()->startOfDay()->min($akhirTahun);
+
+        return $dari->gt($sampai) ? 0 : (int) $dari->diffInDays($sampai) + 1;
+    }
+
+    /**
      * Approve izin
      */
     public function approveIzin($izinId, ?string $catatan = null)
@@ -237,6 +296,17 @@ class IzinService extends BaseService
             }
 
             $this->assertTidakAdaAbsensiMasuk($izin);
+
+            // Kunci baris pegawai agar dua approval bersamaan tidak sama-sama lolos kuota
+            Pegawai::whereKey($izin->pegawai_id)->lockForUpdate()->first();
+
+            $this->assertKuotaTahunan(
+                $izin->pegawai_id,
+                $izin->jenisIzin,
+                Carbon::parse($izin->tgl_mulai),
+                Carbon::parse($izin->tgl_selesai),
+                [Izin::STATUS_APPROVED]
+            );
 
             // Update status izin
             $izin->update([

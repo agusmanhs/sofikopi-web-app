@@ -57,6 +57,9 @@
                            <div class="text-end">
                               <p class="text-muted small mb-1">Durasi</p>
                               <span class="badge bg-light text-dark border fw-bold">{{ $izin->jumlah_hari }} Hari</span>
+                              @if ($izin->jenisIzin->kuota_tahunan)
+                                 <small class="d-block text-muted mt-1">Sisa kuota {{ $izin->tgl_mulai->year }}: {{ $sisaKuota[$izin->id] }} dari {{ $izin->jenisIzin->kuota_tahunan }} hari</small>
+                              @endif
                            </div>
                         </div>
 

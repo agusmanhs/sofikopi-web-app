@@ -151,6 +151,8 @@ Route::middleware(['auth', 'check.pegawai.status', 'not.mitra'])->group(function
         Route::get('/rekap', [AbsensiController::class, 'rekap'])->name('rekap')->middleware('check.permission:absensi.rekap');
         Route::get('/rekap/export', [AbsensiController::class, 'exportExcel'])->name('rekap.export')->middleware('check.permission:absensi.rekap');
         Route::get('/rekap/export-pegawai', [AbsensiController::class, 'exportExcelPerPegawai'])->name('rekap.export-pegawai')->middleware('check.permission:absensi.rekap');
+        Route::get('/rekap-tahunan', [AbsensiController::class, 'rekapTahunan'])->name('rekap-tahunan')->middleware('check.permission:absensi.rekap');
+        Route::get('/rekap-tahunan/export', [AbsensiController::class, 'exportRekapTahunan'])->name('rekap-tahunan.export')->middleware('check.permission:absensi.rekap');
         Route::get('/history/{pegawai_id}', [AbsensiController::class, 'showPegawaiHistory'])->name('pegawai-history')->middleware('check.permission:absensi.rekap');
 
         Route::middleware(EnsureSuperAdmin::class)->prefix('koreksi')->name('koreksi.')->group(function () {

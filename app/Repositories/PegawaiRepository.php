@@ -55,18 +55,18 @@ class PegawaiRepository extends BaseRepository implements PegawaiRepositoryInter
         return $query;
     }
 
-    public function rekapAll($bulan, $tahun)
+    public function rekapAll($bulan, $tahun, array $kecuali = [])
     {
-        return $this->model->aktif()
+        return $this->model->aktif()->whereNotIn('id', $kecuali)
             ->with(['divisi', 'shift', 'absensis' => function ($q) use ($bulan, $tahun) {
                 $q->inMonth($bulan, $tahun)->with('shift');
             }])
             ->get();
     }
 
-    public function rekapPaginate($bulan, $tahun, $perPage = 100)
+    public function rekapPaginate($bulan, $tahun, $perPage = 100, array $kecuali = [])
     {
-        return $this->model->aktif()
+        return $this->model->aktif()->whereNotIn('id', $kecuali)
             ->with(['divisi', 'shift', 'absensis' => function ($q) use ($bulan, $tahun) {
                 $q->inMonth($bulan, $tahun)->with('shift');
             }])

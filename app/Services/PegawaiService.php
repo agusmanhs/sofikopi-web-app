@@ -69,13 +69,13 @@ class PegawaiService extends BaseService
         return null;
     }
 
-    public function rekapAll($bulan, $tahun)
+    public function rekapAll($bulan, $tahun, array $kecuali = [])
     {
-        return $this->repository->rekapAll($bulan, $tahun);
+        return $this->repository->rekapAll($bulan, $tahun, $kecuali);
     }
 
-    public function rekapPaginate($bulan, $tahun, $perPage = 10)
+    public function rekapPaginate($bulan, $tahun, $perPage = 10, array $kecuali = [])
     {
-        return $this->repository->rekapPaginate($bulan, $tahun, $perPage);
+        return $this->repository->rekapPaginate($bulan, $tahun, $perPage, $kecuali);
     }
 }

@@ -30,6 +30,8 @@ class AbsensiService extends BaseService
     /** @var array<string, Collection> */
     protected array $hariLiburMemo = [];
 
+    protected ?array $divisiShiftMinggu = null;
+
     public function __construct(
         AbsensiRepository $repository,
         FileUploadService $fileUploadService,
@@ -644,7 +646,7 @@ class AbsensiService extends BaseService
     /**
      * Get statistik absensi untuk satu pegawai dalam satu bulan
      */
-    public function getStatistikPegawai($pegawaiId, $bulan, $tahun, ?Pegawai $pegawai = null, ?Collection $absensis = null)
+    public function getStatistikPegawai($pegawaiId, $bulan, $tahun, ?Pegawai $pegawai = null, ?Collection $absensis = null, ?string $sejak = null)
     {
         // Rekap/export sudah memuat pegawai (+shift) dan absensi bulan itu sekali untuk semua
         // pegawai; kirim di sini agar tidak ada query per pegawai. Absensi harus memuat relasi shift.
@@ -736,6 +738,10 @@ class AbsensiService extends BaseService
         $alphaDates = [];
         $todayStr = today()->toDateString();
         foreach ($detailHariKerja['working_dates'] as $workingDate) {
+            if ($sejak && $workingDate < $sejak) {
+                continue;
+            }
+
             // JANGAN hitung Alpha untuk hari ini jika belum lewat (biar tidak kaget Alpha di pagi hari)
             if ($workingDate === $todayStr) {
                 if (in_array($workingDate, $datesWithPresence)) {
@@ -750,6 +756,18 @@ class AbsensiService extends BaseService
                 $alphaDates[] = $workingDate;
             }
         }
+
+        // Shift 7 hari (libur bergilir): masuk di luar Senin-Sabtu/hari libur menggantikan hari yang kosong
+        $hariPengganti = [];
+        if ($this->liburBergilir($pegawai)) {
+            $hariPengganti = $absensis->toBase()->whereNotNull('jam_masuk')
+                ->map(fn ($item) => $item->tanggal->format('Y-m-d'))
+                ->intersect($datesWithPresence)
+                ->diff($detailHariKerja['working_dates'])
+                ->unique()->values()->all();
+            $alphaDates = $this->gantiAlpha($alphaDates, $hariPengganti);
+        }
+
         $alphaCount = count($alphaDates);
 
         $tepatWaktu = $absensis->filter(function ($item) use ($jamToleransiPulang) {
@@ -844,8 +862,50 @@ class AbsensiService extends BaseService
             })->count(),
             'alfa' => $alphaCount,
             'alpha_dates' => $alphaDates,
+            'hari_pengganti' => $hariPengganti,
             'total_hari_kerja' => $totalHariKerja,
         ];
+    }
+
+    /**
+     * Pegawai yang shiftnya (terdaftar, atau shift divisinya) mencakup hari Minggu.
+     * Targetnya Senin-Sabtu, hari liburnya boleh hari apa saja.
+     */
+    protected function liburBergilir(?Pegawai $pegawai): bool
+    {
+        if (! $pegawai) {
+            return false;
+        }
+
+        if ($pegawai->shift) {
+            return in_array('Sunday', (array) $pegawai->shift->hari_kerja);
+        }
+
+        $this->divisiShiftMinggu ??= Shift::where('is_aktif', true)->get()
+            ->filter(fn (Shift $shift) => in_array('Sunday', (array) $shift->hari_kerja))
+            ->pluck('divisi_id')->all();
+
+        return in_array($pegawai->divisi_id, $this->divisiShiftMinggu);
+    }
+
+    /**
+     * Tiap hari pengganti menghapus satu tanggal alpha yang paling dekat dengannya.
+     */
+    private function gantiAlpha(array $alphaDates, array $hariPengganti): array
+    {
+        sort($hariPengganti);
+
+        foreach ($hariPengganti as $pengganti) {
+            if (! $alphaDates) {
+                break;
+            }
+
+            $jarak = array_map(fn ($tanggal) => abs(strtotime($tanggal) - strtotime($pengganti)), $alphaDates);
+            unset($alphaDates[array_search(min($jarak), $jarak)]);
+            $alphaDates = array_values($alphaDates);
+        }
+
+        return $alphaDates;
     }
 
     /**
@@ -966,7 +1026,7 @@ class AbsensiService extends BaseService
 
         $shift = $pegawai ? $pegawai->shift : null;
         // Shift tanpa hari_kerja (null) diperlakukan seperti pegawai tanpa shift: Senin-Sabtu
-        $hariKerjaSesuaiShift = $shift && is_array($shift->hari_kerja)
+        $hariKerjaSesuaiShift = $shift && is_array($shift->hari_kerja) && ! $this->liburBergilir($pegawai)
             ? $shift->hari_kerja
             : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 

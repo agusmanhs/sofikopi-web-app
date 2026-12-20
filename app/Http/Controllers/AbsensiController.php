@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exports\RekapAbsensiExport;
 use App\Exports\RekapAbsensiPerPegawaiExport;
+use App\Exports\RekapTahunanExport;
 use App\Helpers\ResponseHelper;
 use App\Http\Requests\AbsensiRequest;
 use App\Models\Absensi;
@@ -15,6 +16,7 @@ use App\Models\Setting;
 use App\Models\Shift;
 use App\Services\AbsensiService;
 use App\Services\PegawaiService;
+use App\Services\RekapTahunanService;
 use App\Services\SettingService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -317,7 +319,9 @@ class AbsensiController extends Controller
         $bulan = (int) $request->get('bulan', now()->month);
         $tahun = (int) $request->get('tahun', now()->year);
 
-        $data = $this->pegawaiService->rekapPaginate($bulan, $tahun, 100);
+        $kecuali = $this->kecuali($request);
+        $data = $this->pegawaiService->rekapPaginate($bulan, $tahun, 100, $kecuali);
+        $daftarPegawai = $this->daftarPegawaiRekap();
 
         // Compute statistics for each employee using service
         $data->getCollection()->transform(function ($pegawai) use ($bulan, $tahun) {
@@ -332,8 +336,45 @@ class AbsensiController extends Controller
 
         return view('pages.absensi.rekap', compact(
             'data', 'bulan', 'tahun',
-            'detailFull', 'detailReguler'
+            'detailFull', 'detailReguler',
+            'daftarPegawai', 'kecuali'
         ));
+    }
+
+    /**
+     * Pegawai yang dikeluarkan dari laporan ini saja (tidak disimpan).
+     */
+    private function kecuali(Request $request): array
+    {
+        return array_map('intval', (array) $request->input('kecuali', []));
+    }
+
+    private function daftarPegawaiRekap()
+    {
+        return Pegawai::aktif()->orderBy('nama_lengkap')->pluck('nama_lengkap', 'id');
+    }
+
+    /**
+     * Rekap tahunan presensi & kedisiplinan
+     */
+    public function rekapTahunan(Request $request, RekapTahunanService $rekapTahunan)
+    {
+        $tahun = (int) $request->get('tahun', now()->year);
+        $kecuali = $this->kecuali($request);
+        $rekap = $rekapTahunan->rekap($tahun, $kecuali);
+        $daftarPegawai = $this->daftarPegawaiRekap();
+
+        return view('pages.absensi.rekap-tahunan', compact('rekap', 'tahun', 'daftarPegawai', 'kecuali'));
+    }
+
+    public function exportRekapTahunan(Request $request, RekapTahunanService $rekapTahunan)
+    {
+        $tahun = (int) $request->get('tahun', now()->year);
+
+        return Excel::download(
+            new RekapTahunanExport($rekapTahunan->rekap($tahun, $this->kecuali($request)), $tahun),
+            'Rekap_Tahunan_Presensi_'.$tahun.'.xlsx'
+        );
     }
 
     /**
@@ -344,7 +385,7 @@ class AbsensiController extends Controller
         $bulan = (int) $request->get('bulan', now()->month);
         $tahun = (int) $request->get('tahun', now()->year);
 
-        $data = $this->pegawaiService->rekapAll($bulan, $tahun);
+        $data = $this->pegawaiService->rekapAll($bulan, $tahun, $this->kecuali($request));
         $data->transform(function ($pegawai) use ($bulan, $tahun) {
             $pegawai->statistik = $this->service->getStatistikPegawai($pegawai->id, $bulan, $tahun, $pegawai, $pegawai->absensis);
 
@@ -384,7 +425,7 @@ class AbsensiController extends Controller
         $bulan = (int) $request->get('bulan', now()->month);
         $tahun = (int) $request->get('tahun', now()->year);
 
-        $data = $this->pegawaiService->rekapAll($bulan, $tahun);
+        $data = $this->pegawaiService->rekapAll($bulan, $tahun, $this->kecuali($request));
         $data->transform(function ($pegawai) use ($bulan, $tahun) {
             $pegawai->statistik = $this->service->getStatistikPegawai($pegawai->id, $bulan, $tahun, $pegawai, $pegawai->absensis);
 

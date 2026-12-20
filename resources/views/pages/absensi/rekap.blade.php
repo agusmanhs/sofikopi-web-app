@@ -16,15 +16,20 @@
          <h4 class="fw-bold mb-0">
             <span class="text-muted fw-light">Absensi /</span> Rekap Bulanan
          </h4>
-         <a href="{{ route('absensi.dashboard') }}" class="btn btn-outline-secondary">
-            <i class="ri-arrow-left-line me-1"></i>Kembali ke Dashboard
-         </a>
+         <div class="d-flex gap-2">
+            <a href="{{ route('absensi.rekap-tahunan') }}" class="btn btn-primary">
+               <i class="ri-calendar-line me-1"></i>Rekap Tahunan
+            </a>
+            <a href="{{ route('absensi.dashboard') }}" class="btn btn-outline-secondary">
+               <i class="ri-arrow-left-line me-1"></i>Kembali ke Dashboard
+            </a>
+         </div>
       </div>
 
       <!-- Filter -->
       <div class="card mb-4">
          <div class="card-body">
-            <form method="GET" action="{{ route('absensi.rekap') }}" class="row g-3">
+            <form method="GET" action="{{ route('absensi.rekap') }}" class="row g-3" id="filter-rekap">
                <div class="col-md-4">
                   <label class="form-label">Bulan</label>
                   <select name="bulan" class="form-select">
@@ -54,6 +59,9 @@
                   <button type="button" class="btn btn-outline-success" onclick="exportExcelPerPegawai()">
                      <i class="ri-file-excel-2-line me-1"></i>Export Per Pegawai
                   </button>
+               </div>
+               <div class="col-12">
+                  @include('pages.absensi.partials.rekap-kecuali')
                </div>
             </form>
          </div>
@@ -270,18 +278,19 @@
          }
       });
 
-      function exportExcel() {
-         const bulan = document.querySelector('select[name="bulan"]').value;
-         const tahun = document.querySelector('select[name="tahun"]').value;
+      // Kirim isi form apa adanya, termasuk pegawai yang dikecualikan
+      function unduhRekap(url) {
+         const params = new URLSearchParams(new FormData(document.getElementById('filter-rekap')));
 
-         window.location.href = `{{ route('absensi.rekap.export') }}?bulan=${bulan}&tahun=${tahun}`;
+         window.location.href = `${url}?${params}`;
+      }
+
+      function exportExcel() {
+         unduhRekap(`{{ route('absensi.rekap.export') }}`);
       }
 
       function exportExcelPerPegawai() {
-         const bulan = document.querySelector('select[name="bulan"]').value;
-         const tahun = document.querySelector('select[name="tahun"]').value;
-
-         window.location.href = `{{ route('absensi.rekap.export-pegawai') }}?bulan=${bulan}&tahun=${tahun}`;
+         unduhRekap(`{{ route('absensi.rekap.export-pegawai') }}`);
       }
    </script>
 @endsection

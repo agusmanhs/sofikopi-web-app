@@ -105,7 +105,7 @@ class RekapTahunanService
             'periode' => $bulanan ? self::labelPeriode($bulanan[0]['bulan'], end($bulanan)['bulan'], $tahun) : null,
         ];
 
-        foreach (['hari_kerja', 'hadir', 'terlambat', 'izin', 'alfa'] as $kolom) {
+        foreach (['hari_kerja', 'hadir', 'terlambat', 'izin', 'sakit', 'cuti', 'alfa'] as $kolom) {
             $baris[$kolom] = $bulanan ? array_sum(array_column($bulanan, $kolom)) : null;
         }
 
@@ -116,6 +116,15 @@ class RekapTahunanService
         $baris['predikat'] = $bulanan ? self::predikat($baris['skor']) : null;
 
         return $baris;
+    }
+
+    private static function jenisTidakHadir(string $status): string
+    {
+        return match (true) {
+            $status === 'Sakit' => 'sakit',
+            str_starts_with($status, 'Cuti') => 'cuti',
+            default => 'izin',
+        };
     }
 
     /**
@@ -137,14 +146,15 @@ class RekapTahunanService
 
         $perTanggal = $absensis->groupBy(fn (Absensi $absensi) => $absensi->tanggal->toDateString());
         $alfa = array_intersect($hariKerja, $statistik['alpha_dates']);
-        $hadir = $izin = $terlambat = 0;
+        $hadir = $terlambat = 0;
+        $tidakHadir = ['izin' => 0, 'sakit' => 0, 'cuti' => 0];
 
         foreach (array_diff($hariKerja, $alfa) as $tanggal) {
             $catatan = $perTanggal->get($tanggal, collect());
 
             // Tanpa catatan dan bukan alpha: digantikan hari lain (libur bergilir), dihitung hadir
             if ($catatan->isNotEmpty() && $catatan->every(fn (Absensi $a) => ! $a->jam_masuk && in_array($a->status, self::STATUS_TIDAK_HADIR))) {
-                $izin++;
+                $tidakHadir[self::jenisTidakHadir($catatan->first()->status)]++;
 
                 continue;
             }
@@ -162,8 +172,7 @@ class RekapTahunanService
             'hari_kerja' => count($hariKerja),
             'hadir' => $hadir,
             'terlambat' => $terlambat,
-            'izin' => $izin,
             'alfa' => count($alfa),
-        ] + self::nilaiBulan(count($hariKerja), $hadir, $terlambat);
+        ] + $tidakHadir + self::nilaiBulan(count($hariKerja), $hadir, $terlambat);
     }
 }

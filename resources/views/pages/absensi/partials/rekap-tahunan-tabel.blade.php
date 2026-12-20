@@ -7,13 +7,13 @@
 <table class="table table-bordered table-sm text-center align-middle">
    <thead class="table-light">
       <tr>
-         <th colspan="13" style="text-align: center; font-weight: bold;">REKAP PRESENSI &amp; KEDISIPLINAN KARYAWAN</th>
+         <th colspan="15" style="text-align: center; font-weight: bold;">REKAP PRESENSI &amp; KEDISIPLINAN KARYAWAN</th>
       </tr>
       <tr>
-         <th colspan="13" style="text-align: center;">Periode data: {{ $periodeData }}</th>
+         <th colspan="15" style="text-align: center;">Periode data: {{ $periodeData }}</th>
       </tr>
       <tr>
-         @foreach (['PERIODE', 'NAMA KARYAWAN', 'DIVISI', 'JABATAN', 'HARI KERJA', 'HADIR', 'TERLAMBAT', 'IZIN / SAKIT / CUTI', 'ALFA', 'NILAI KEHADIRAN (90%)', 'NILAI TEPAT WAKTU (10%)', 'SKOR KEDISIPLINAN', 'PREDIKAT'] as $judul)
+         @foreach (['PERIODE', 'NAMA KARYAWAN', 'DIVISI', 'JABATAN', 'HARI KERJA', 'HADIR', 'TERLAMBAT', 'IZIN', 'SAKIT', 'CUTI', 'ALFA', 'NILAI KEHADIRAN (90%)', 'NILAI TEPAT WAKTU (10%)', 'SKOR KEDISIPLINAN', 'PREDIKAT'] as $judul)
             <th style="text-align: center; font-weight: bold; border: 1px solid #000000;">{{ $judul }}</th>
          @endforeach
       </tr>
@@ -25,7 +25,7 @@
             <td class="text-nowrap" style="border: 1px solid #000000; white-space: nowrap;">{{ $baris['nama'] }}</td>
             <td class="text-nowrap" style="border: 1px solid #000000; white-space: nowrap;">{{ $baris['divisi'] }}</td>
             <td class="text-nowrap" style="border: 1px solid #000000; white-space: nowrap;">{{ $baris['jabatan'] }}</td>
-            @foreach (['hari_kerja', 'hadir', 'terlambat', 'izin', 'alfa', 'nilai_kehadiran', 'nilai_tepat_waktu'] as $kolom)
+            @foreach (['hari_kerja', 'hadir', 'terlambat', 'izin', 'sakit', 'cuti', 'alfa', 'nilai_kehadiran', 'nilai_tepat_waktu'] as $kolom)
                <td style="border: 1px solid #000000;">{{ $baris[$kolom] ?? '-' }}</td>
             @endforeach
             <td style="border: 1px solid #000000; font-weight: bold;">{{ $baris['skor'] ?? '-' }}</td>

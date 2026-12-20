@@ -127,13 +127,31 @@ class RekapTahunanTest extends TestCase
         $this->assertSame(28, $baris['hari_kerja']);
         $this->assertSame(26, $baris['hadir']);
         $this->assertSame(1, $baris['terlambat']);
-        $this->assertSame(1, $baris['izin']);
+        $this->assertSame([0, 0, 1], [$baris['izin'], $baris['sakit'], $baris['cuti']]);
         $this->assertSame(1, $baris['alfa']);
         $this->assertSame(96, $baris['nilai_kehadiran']);
         $this->assertSame(95, $baris['nilai_tepat_waktu']);
         $this->assertSame(96, $baris['skor']);
         $this->assertSame('Sangat Baik', $baris['predikat']);
         $this->assertSame([1, 2], array_column($baris['bulanan'], 'bulan'));
+    }
+
+    public function test_izin_sakit_dan_cuti_dihitung_di_kolom_terpisah()
+    {
+        $pegawai = $this->makePegawai();
+        $this->hadirRentang($pegawai, '2026-02-02', '2026-02-28', ['2026-02-09', '2026-02-10', '2026-02-11', '2026-02-12', '2026-02-13', '2026-02-16']);
+        $this->absen($pegawai, '2026-02-09', 'Izin');
+        $this->absen($pegawai, '2026-02-10', 'Sakit');
+        $this->absen($pegawai, '2026-02-11', 'Sakit');
+        foreach (['2026-02-12', '2026-02-13', '2026-02-16'] as $tanggal) {
+            $this->absen($pegawai, $tanggal, 'Cuti');
+        }
+
+        $baris = $this->baris($pegawai);
+
+        $this->assertSame([1, 2, 3, 0], [$baris['izin'], $baris['sakit'], $baris['cuti'], $baris['alfa']]);
+        $this->assertSame([1, 2, 3], [$baris['bulanan'][0]['izin'], $baris['bulanan'][0]['sakit'], $baris['bulanan'][0]['cuti']]);
+        $this->assertSame($baris['hari_kerja'] - 6, $baris['hadir']);
     }
 
     public function test_absen_masuk_tanpa_pulang_dihitung_alfa()

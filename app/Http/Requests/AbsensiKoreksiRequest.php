@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class AbsensiKoreksiRequest extends FormRequest
 {
@@ -25,7 +26,12 @@ class AbsensiKoreksiRequest extends FormRequest
                 'tanggal' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
                 'shift_id' => ['required', 'integer', 'exists:shifts,id'],
                 'jam_masuk' => ['required', 'date_format:H:i,H:i:s'],
-                'jam_pulang' => ['nullable', 'date_format:H:i,H:i:s'],
+                // Hari yang sudah lewat tanpa jam pulang tetap terbaca Alpha, jadi wajib diisi
+                'jam_pulang' => [
+                    Rule::requiredIf(fn () => (string) $this->input('tanggal') < today()->toDateString()),
+                    'nullable',
+                    'date_format:H:i,H:i:s',
+                ],
                 'status' => ['required', 'in:Tepat Waktu,Terlambat'],
             ];
         }

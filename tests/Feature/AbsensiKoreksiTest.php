@@ -474,4 +474,28 @@ class AbsensiKoreksiTest extends TestCase
         $this->assertSame('15:30:00', $log->new_values['jam_pulang']);
         $this->assertSame('Terlambat', $result->status);
     }
+
+    public function test_tambah_tanggal_lampau_wajib_jam_pulang()
+    {
+        $this->actingAs($this->superAdmin)
+            ->post(route('absensi.koreksi.store'), $this->createPayload(['jam_pulang' => null]))
+            ->assertSessionHasErrors('jam_pulang');
+
+        $this->assertSame(0, Absensi::count());
+
+        $this->actingAs($this->superAdmin)
+            ->post(route('absensi.koreksi.store'), $this->createPayload())
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Absensi::count());
+    }
+
+    public function test_tambah_hari_ini_boleh_tanpa_jam_pulang()
+    {
+        $this->actingAs($this->superAdmin)
+            ->post(route('absensi.koreksi.store'), $this->createPayload(['tanggal' => '2026-10-14', 'jam_masuk' => '08:05', 'jam_pulang' => null]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull(Absensi::first()->jam_pulang);
+    }
 }

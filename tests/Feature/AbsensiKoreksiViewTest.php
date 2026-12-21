@@ -207,4 +207,27 @@ class AbsensiKoreksiViewTest extends TestCase
         $response->assertDontSee('ALASAN-RAHASIA-123');
         $response->assertDontSee('Penyunting Unik Zeta');
     }
+
+    public function test_super_admin_melihat_tombol_koreksi_di_baris_alpha(): void
+    {
+        $this->makeAbsensi(['tanggal' => '2026-10-13']);
+
+        $response = $this->actingAs($this->superAdmin)->get($this->historyUrl());
+
+        $response->assertOk();
+        $response->assertSee('js-tambah-alpha', false);
+        $response->assertSee('data-tanggal="2026-10-12"', false);
+        $response->assertDontSee('data-tanggal="2026-10-13"', false);
+    }
+
+    public function test_admin_biasa_tidak_melihat_tombol_koreksi_di_baris_alpha(): void
+    {
+        $this->makeAbsensi(['tanggal' => '2026-10-13']);
+
+        $response = $this->actingAs($this->admin)->get($this->historyUrl());
+
+        $response->assertOk();
+        $response->assertSee('Alpha');
+        $response->assertDontSee('js-tambah-alpha', false);
+    }
 }

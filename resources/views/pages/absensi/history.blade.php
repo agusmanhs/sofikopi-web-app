@@ -288,6 +288,12 @@
                               <span class="badge bg-label-primary ms-1" data-bs-toggle="tooltip"
                                  title="Dikoreksi oleh {{ $absen->dikoreksiOleh->name ?? '-' }}. Alasan: {{ $absen->alasan_koreksi }}">Dikoreksi</span>
                            @endif
+                           @if (!empty($bisaKoreksi) && !$absen->exists && $absen->status === 'Alpha')
+                              <button type="button" class="btn btn-sm btn-outline-primary mt-1 d-block js-tambah-alpha"
+                                 data-tanggal="{{ $absen->tanggal->format('Y-m-d') }}">
+                                 <i class="ri-edit-line me-1"></i>Koreksi
+                              </button>
+                           @endif
                            @if (!empty($bisaKoreksi) && $absen->exists && in_array($absen->status, ['Tepat Waktu', 'Terlambat']))
                               <button type="button" class="btn btn-sm btn-outline-primary mt-1 d-block js-koreksi"
                                  data-url="{{ route('absensi.koreksi.update', $absen->id) }}"
@@ -422,6 +428,12 @@
                         </div>
                      @endif
 
+                     @if (!empty($bisaKoreksi) && !$absen->exists && $absen->status === 'Alpha')
+                        <button type="button" class="btn btn-sm btn-outline-primary mt-3 w-100 js-tambah-alpha"
+                           data-tanggal="{{ $absen->tanggal->format('Y-m-d') }}">
+                           <i class="ri-edit-line me-1"></i>Koreksi
+                        </button>
+                     @endif
                      @if (!empty($bisaKoreksi) && $absen->exists && in_array($absen->status, ['Tepat Waktu', 'Terlambat']))
                         <button type="button" class="btn btn-sm btn-outline-primary mt-3 w-100 js-koreksi"
                            data-url="{{ route('absensi.koreksi.update', $absen->id) }}"
@@ -589,6 +601,7 @@
                         <label class="form-label" for="tambahJamPulang">Jam pulang</label>
                         <input type="time" class="form-control" id="tambahJamPulang" name="jam_pulang"
                            value="{{ old('jam_pulang') }}">
+                        <div class="form-text">Wajib untuk tanggal yang sudah lewat.</div>
                      </div>
                      <div class="col-12">
                         <label class="form-label" for="tambahStatus">Status</label>
@@ -710,6 +723,25 @@
                   alasan: ''
                });
                bootstrap.Modal.getOrCreateInstance(koreksiModalEl).show();
+            });
+
+            const tambahTanggal = document.getElementById('tambahTanggal');
+            const tambahJamPulang = document.getElementById('tambahJamPulang');
+            const hariIni = @json(now()->toDateString());
+
+            function wajibkanJamPulang() {
+               tambahJamPulang.required = tambahTanggal.value !== '' && tambahTanggal.value < hariIni;
+            }
+
+            tambahTanggal.addEventListener('change', wajibkanJamPulang);
+
+            document.addEventListener('click', function(event) {
+               const button = event.target.closest('.js-tambah-alpha');
+               if (!button) return;
+               tambahForm.reset();
+               tambahTanggal.value = button.dataset.tanggal;
+               wajibkanJamPulang();
+               bootstrap.Modal.getOrCreateInstance(document.getElementById('modalTambahAbsensi')).show();
             });
 
             function barisBanding(label, before, after) {

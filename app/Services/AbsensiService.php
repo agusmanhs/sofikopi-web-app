@@ -176,8 +176,7 @@ class AbsensiService extends BaseService
         // REVISI: Cek apakah hari ini libur untuk divisi/shift ini
         $hariLibur = HariLibur::whereDate('tanggal', today())->first();
         if ($hariLibur) {
-            $isTargetLibur = $hariLibur->is_all_divisi ||
-                (is_array($hariLibur->divisi_ids) && in_array($pegawai->divisi_id, $hariLibur->divisi_ids));
+            $isTargetLibur = $hariLibur->berlakuUntukDivisi($pegawai->divisi_id);
 
             if ($isTargetLibur && $shift->ikut_libur) {
                 throw new \Exception("Hari ini libur: {$hariLibur->nama}. Shift '{$shift->nama}' tidak diizinkan absen.");

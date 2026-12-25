@@ -154,7 +154,10 @@
                      </div>
                      @php
                         $hariLibur = \App\Models\HariLibur::whereDate('tanggal', today())->first();
-                        $shifts = \App\Models\Shift::where('divisi_id', $pegawai->divisi_id)
+                        if ($hariLibur && ! $hariLibur->berlakuUntukDivisi($pegawai->divisi_id)) {
+                            $hariLibur = null;
+                        }
+                        $shifts =\App\Models\Shift::where('divisi_id', $pegawai->divisi_id)
                             ->where('is_aktif', true)
                             ->get();
                         // Shift yang tetap masuk meskipun libur

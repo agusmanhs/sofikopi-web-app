@@ -23,4 +23,10 @@ class HariLibur extends Model
         'is_all_divisi' => 'boolean',
         'divisi_ids' => 'array',
     ];
+
+    public function berlakuUntukDivisi(?int $divisiId): bool
+    {
+        return $this->is_all_divisi ||
+            (is_array($this->divisi_ids) && in_array($divisiId, $this->divisi_ids));
+    }
 }

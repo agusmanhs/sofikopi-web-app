@@ -1,0 +1,25 @@
+info:
+  name: login
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{base_url}}login"
+  body:
+    type: multipart-form
+    data:
+      - name: email
+        type: text
+        value: admin@gmail.com
+      - name: password
+        type: text
+        value: password
+  auth:
+    type: bearer
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

@@ -98,6 +98,57 @@ class AbsensiApiController extends Controller
             ]
         ]);
     }
+
+    /**
+     * @OA\Get(
+     *     path="/api/absensi/statistik",
+     *     tags={"Absensi"},
+     *     summary="Get monthly attendance statistics for logged in user",
+     *     description="Ringkasan absensi bulan berjalan: hadir, terlambat, izin, alfa, dll",
+     *     security={{"bearerAuth":{}}},
+     *     @OA\Parameter(name="bulan", in="query", required=false, @OA\Schema(type="integer")),
+     *     @OA\Parameter(name="tahun", in="query", required=false, @OA\Schema(type="integer")),
+     *     @OA\Response(response=200, description="Successful operation")
+     * )
+     */
+    public function statistik(Request $request)
+    {
+        $user = $request->user();
+        if (!$user->pegawai) {
+            return ResponseHelper::error('User belum terdaftar sebagai pegawai', 400);
+        }
+
+        $bulan = (int) $request->input('bulan', now()->month);
+        $tahun = (int) $request->input('tahun', now()->year);
+
+        $stat = $this->service->getStatistikPegawai($user->pegawai->id, $bulan, $tahun);
+
+        // Sisa cuti tahunan (kuota 12 hari per tahun kalender)
+        $kuotaCuti = 12;
+        $cutiTahunanId = \App\Models\JenisIzin::where('kode', 'cuti')->value('id');
+        $cutiTerpakai = \App\Models\Izin::where('pegawai_id', $user->pegawai->id)
+            ->where('jenis_izin_id', $cutiTahunanId)
+            ->where('status_approval', 'Approved')
+            ->whereYear('tgl_mulai', $tahun)
+            ->sum('jumlah_hari');
+        $sisaCuti = max(0, $kuotaCuti - (int) $cutiTerpakai);
+
+        return ResponseHelper::success([
+            'bulan' => $bulan,
+            'tahun' => $tahun,
+            'hadir' => $stat['hadir'],
+            'tepat_waktu' => $stat['tepat_waktu'],
+            'terlambat' => $stat['terlambat'],
+            'izin' => $stat['izin'],
+            'cepat_pulang' => $stat['cepat_pulang'],
+            'alfa' => $stat['alfa'],
+            'total_hari_kerja' => $stat['total_hari_kerja'],
+            'kuota_cuti' => $kuotaCuti,
+            'cuti_terpakai' => (int) $cutiTerpakai,
+            'sisa_cuti' => $sisaCuti,
+        ], 'Statistik absensi berhasil diambil');
+    }
+
     /**
      * @OA\Post(
      *     path="/api/absensi/masuk",

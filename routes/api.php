@@ -17,8 +17,21 @@ Route::middleware('auth:sanctum')->group(function () {
     // Absensi Routes
     Route::prefix('absensi')->group(function () {
         Route::get('/history', [AbsensiApiController::class, 'history']);
+        Route::get('/statistik', [AbsensiApiController::class, 'statistik']);
         Route::post('/masuk', [AbsensiApiController::class, 'masuk']);
         Route::post('/pulang', [AbsensiApiController::class, 'pulang']);
+    });
+
+    // Izin Routes
+    Route::prefix('izin')->group(function () {
+        Route::get('/jenis', [\App\Http\Controllers\Api\IzinApiController::class, 'jenisIzin']);
+        Route::get('/', [\App\Http\Controllers\Api\IzinApiController::class, 'index']);
+        Route::post('/', [\App\Http\Controllers\Api\IzinApiController::class, 'store']);
+        Route::delete('/{id}', [\App\Http\Controllers\Api\IzinApiController::class, 'cancel']);
+        // Admin routes
+        Route::get('/admin/list', [\App\Http\Controllers\Api\IzinApiController::class, 'adminIndex']);
+        Route::post('/admin/{id}/approve', [\App\Http\Controllers\Api\IzinApiController::class, 'approve']);
+        Route::post('/admin/{id}/reject', [\App\Http\Controllers\Api\IzinApiController::class, 'reject']);
     });
 
     // Profile Routes

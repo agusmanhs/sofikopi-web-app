@@ -23,29 +23,35 @@ return new class extends Migration
 
         // Role 1 & 2 (Super Admin & Admin) have all access
         foreach ([1, 2] as $roleId) {
+            // Cek apakah Role ID ada sebelum melakukan insert
+            if (\Illuminate\Support\Facades\DB::table('roles')->where('id', $roleId)->exists()) {
+                \Illuminate\Support\Facades\DB::table('role_menu')->insert([
+                    'role_id' => $roleId,
+                    'menu_id' => $menu->id,
+                    'can_create' => true,
+                    'can_read' => true,
+                    'can_update' => true,
+                    'can_delete' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        // Role 3 (User) only read access
+        // Cek apakah Role ID 3 ada sebelum melakukan insert
+        if (\Illuminate\Support\Facades\DB::table('roles')->where('id', 3)->exists()) {
             \Illuminate\Support\Facades\DB::table('role_menu')->insert([
-                'role_id' => $roleId,
+                'role_id' => 3,
                 'menu_id' => $menu->id,
-                'can_create' => true,
+                'can_create' => false,
                 'can_read' => true,
-                'can_update' => true,
-                'can_delete' => true,
+                'can_update' => false,
+                'can_delete' => false,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
         }
-
-        // Role 3 (User) only read access
-        \Illuminate\Support\Facades\DB::table('role_menu')->insert([
-            'role_id' => 3,
-            'menu_id' => $menu->id,
-            'can_create' => false,
-            'can_read' => true,
-            'can_update' => false,
-            'can_delete' => false,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
     }
 
     public function down(): void

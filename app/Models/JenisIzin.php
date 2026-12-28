@@ -16,6 +16,7 @@ class JenisIzin extends Model
         'kode',
         'butuh_surat',
         'max_hari',
+        'kuota_tahunan',
         'keterangan',
         'is_aktif',
     ];
@@ -23,6 +24,7 @@ class JenisIzin extends Model
     protected $casts = [
         'butuh_surat' => 'boolean',
         'max_hari' => 'integer',
+        'kuota_tahunan' => 'integer',
         'is_aktif' => 'boolean',
     ];
 

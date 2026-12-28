@@ -4,6 +4,9 @@ namespace App\Models;
 
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Facades\Storage;
 
 class Mitra extends Model
 {
@@ -14,6 +17,7 @@ class Mitra extends Model
         'code',
         'pic',
         'name',
+        'logo',
         'phone',
         'address',
         'province_code',
@@ -27,6 +31,23 @@ class Mitra extends Model
     protected $casts = [
         'is_active' => 'boolean',
     ];
+
+    protected $appends = ['logo_url'];
+
+    public function getLogoUrlAttribute(): ?string
+    {
+        return $this->logo ? Storage::url($this->logo) : null;
+    }
+
+    /**
+     * URL-facing routes resolve mitras by their unique `code`, not the
+     * numeric id — see ResolveMitraScope for how the admin-setup routes
+     * (`mitra-pos/manage/{mitra}`) consume this.
+     */
+    public function getRouteKeyName(): string
+    {
+        return 'code';
+    }
 
     public function category()
     {
@@ -48,11 +69,37 @@ class Mitra extends Model
         return $this->belongsTo(District::class, 'district_code', 'code');
     }
 
+    public function users(): HasMany
+    {
+        return $this->hasMany(User::class);
+    }
+
+    public function materials(): HasMany
+    {
+        return $this->hasMany(MitraMaterial::class);
+    }
+
+    public function mitraProducts(): HasMany
+    {
+        return $this->hasMany(MitraProduct::class);
+    }
+
+    public function posTransactions(): HasMany
+    {
+        return $this->hasMany(PosTransaction::class);
+    }
+
+    public function posSetting(): HasOne
+    {
+        return $this->hasOne(MitraPosSetting::class);
+    }
+
     public function getTitikLokasiAttribute()
     {
         if ($this->latitude && $this->longitude) {
             return "{$this->latitude}, {$this->longitude}";
         }
+
         return null;
     }
 

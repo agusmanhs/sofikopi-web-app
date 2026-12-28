@@ -7,6 +7,7 @@
 @extends('layouts/layoutMaster')
 
 @section('title', 'Login Basic - Pages')
+@section('no-swal-flash', '1')
 
 @section('vendor-style')
    @vite(['resources/assets/vendor/libs/@form-validation/form-validation.scss'])
@@ -68,7 +69,8 @@
                      @csrf
                      <div class="form-floating form-floating-outline mb-5">
                         <input type="text" class="form-control" id="email" name="email"
-                           placeholder="Enter your email" autofocus>
+                           value="{{ old('email') }}" placeholder="Enter your email"
+                           {{ old('email') ? '' : 'autofocus' }}>
                         <label for="email">Email</label>
                      </div>
                      <div class="mb-5">
@@ -77,7 +79,7 @@
                               <div class="form-floating form-floating-outline">
                                  <input type="password" id="password" class="form-control" name="password"
                                     placeholder="&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;&#xb7;"
-                                    aria-describedby="password" />
+                                    aria-describedby="password" {{ old('email') ? 'autofocus' : '' }} />
                                  <label for="password">Password</label>
                               </div>
                               <span class="input-group-text cursor-pointer"><i class="ri-eye-off-line"></i></span>
@@ -86,7 +88,7 @@
                      </div>
                      <div class="mb-5 d-flex justify-content-between mt-5">
                         <div class="form-check mt-2">
-                           <input class="form-check-input" type="checkbox" id="remember-me" name="remember">
+                           <input class="form-check-input" type="checkbox" id="remember-me" name="remember" {{ old('email') && !old('remember') ? '' : 'checked' }}>
                            <label class="form-check-label" for="remember-me">
                               Remember Me
                            </label>

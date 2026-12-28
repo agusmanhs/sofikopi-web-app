@@ -21,7 +21,12 @@ return new class extends Migration
             'is_active' => true,
         ]);
 
-        // Role 1 & 2 (Super Admin & Admin) have all access
+        // Role 1 & 2 (Super Admin & Admin) have all access.
+        // Guarded by existence check: on a fresh migrate (e.g. RefreshDatabase
+        // in tests), roles 2/3 don't exist yet at this point in migration
+        // history — they're created later by UserSeeder/RoleAndMenuSeeder,
+        // not by a migration — so an unconditional insert violates the
+        // role_menu -> roles foreign key.
         foreach ([1, 2] as $roleId) {
             // Cek apakah Role ID ada sebelum melakukan insert
             if (\Illuminate\Support\Facades\DB::table('roles')->where('id', $roleId)->exists()) {

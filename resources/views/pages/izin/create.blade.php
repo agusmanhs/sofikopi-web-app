@@ -43,6 +43,9 @@
                                  @if ($jenis->max_hari)
                                     (max {{ $jenis->max_hari }} hari)
                                  @endif
+                                 @if ($jenis->kuota_tahunan)
+                                    - sisa {{ $tahun }}: {{ $sisaKuota[$jenis->id] }} dari {{ $jenis->kuota_tahunan }} hari
+                                 @endif
                               </option>
                            @endforeach
                         </select>

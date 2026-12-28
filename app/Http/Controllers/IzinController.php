@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Helpers\ResponseHelper;
 use App\Http\Requests\IzinRequest;
+use App\Models\Izin;
 use App\Services\IzinService;
 use App\Services\JenisIzinService;
 use App\Services\PegawaiService;
@@ -47,8 +48,13 @@ class IzinController extends Controller
         }
 
         $jenisIzins = $this->jenisIzinService->getAktif();
-        
-        return view('pages.izin.create', compact('jenisIzins'));
+
+        $tahun = now()->year;
+        $sisaKuota = $jenisIzins->mapWithKeys(
+            fn ($jenis) => [$jenis->id => $this->service->sisaKuota($pegawai->id, $jenis, $tahun)]
+        );
+
+        return view('pages.izin.create', compact('jenisIzins', 'sisaKuota', 'tahun'));
     }
 
     /**
@@ -136,7 +142,13 @@ class IzinController extends Controller
     public function pending()
     {
         $data = $this->service->getPending();
-        return view('pages.izin.admin.pending', compact('data'));
+
+        // Hanya yang sudah disetujui: itulah sisa yang masih bisa di-approve admin
+        $sisaKuota = $data->mapWithKeys(fn ($izin) => [
+            $izin->id => $this->service->sisaKuota($izin->pegawai_id, $izin->jenisIzin, $izin->tgl_mulai->year, [Izin::STATUS_APPROVED]),
+        ]);
+
+        return view('pages.izin.admin.pending', compact('data', 'sisaKuota'));
     }
 
     /**

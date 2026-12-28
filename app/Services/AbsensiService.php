@@ -4,24 +4,46 @@ namespace App\Services;
 
 use App\Helpers\LocationHelper;
 use App\Models\Absensi;
+use App\Models\ActivityLog;
+use App\Models\HariLibur;
+use App\Models\Izin;
 use App\Models\Pegawai;
+use App\Models\Setting;
+use App\Models\Shift;
 use App\Repositories\AbsensiRepository;
 use Carbon\Carbon;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class AbsensiService extends BaseService
 {
     protected FileUploadService $fileUploadService;
+
     protected TelegramService $telegramService;
+
+    protected JadwalKerjaService $jadwalKerjaService;
+
+    protected SettingService $settingService;
+
+    /** @var array<string, Collection> */
+    protected array $hariLiburMemo = [];
+
+    protected ?array $divisiShiftMinggu = null;
 
     public function __construct(
         AbsensiRepository $repository,
         FileUploadService $fileUploadService,
-        TelegramService $telegramService
+        TelegramService $telegramService,
+        JadwalKerjaService $jadwalKerjaService,
+        SettingService $settingService
     ) {
         parent::__construct($repository);
         $this->fileUploadService = $fileUploadService;
         $this->telegramService = $telegramService;
+        $this->jadwalKerjaService = $jadwalKerjaService;
+        $this->settingService = $settingService;
     }
 
     /**
@@ -65,38 +87,85 @@ class AbsensiService extends BaseService
     /**
      * Proses absen masuk
      */
+    /**
+     * Cegah absen jika pegawai sedang dalam izin/cuti yang sudah di-approve hari ini
+     */
+    protected function assertTidakSedangIzin(Pegawai $pegawai): void
+    {
+        if (Izin::where('pegawai_id', $pegawai->id)->approvedOn(today())->exists()) {
+            throw new \Exception('Anda sedang cuti/izin pada tanggal ini, tidak dapat melakukan absensi.');
+        }
+    }
+
     public function absenMasuk(Pegawai $pegawai, array $data)
     {
+        $absensi = $this->denganKunciPegawai($pegawai, fn () => $this->prosesAbsenMasuk($pegawai, $data));
+
+        // Notify Telegram (setelah commit supaya job tidak jalan sebelum data tersimpan)
+        $this->telegramService->notifyAbsenMasuk($absensi);
+
+        return $absensi;
+    }
+
+    /**
+     * Serialisasi absen per pegawai: kirim ganda (double tap, retry jaringan) menunggu
+     * request pertama selesai, lalu ditolak sebelum foto diproses.
+     */
+    protected function denganKunciPegawai(Pegawai $pegawai, callable $callback)
+    {
+        try {
+            return DB::transaction(function () use ($pegawai, $callback) {
+                Pegawai::whereKey($pegawai->id)->lockForUpdate()->first();
+
+                return $callback();
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            throw new \Exception('Absen Anda sudah tercatat. Silakan muat ulang halaman.');
+        }
+    }
+
+    protected function prosesAbsenMasuk(Pegawai $pegawai, array $data)
+    {
+        $this->assertTidakSedangIzin($pegawai);
+
         $shiftId = $data['shift_id'] ?? null;
-        if (!$shiftId) {
+        if (! $shiftId) {
             throw new \Exception('Shift tidak valid.');
         }
 
-        $shift = \App\Models\Shift::find($shiftId);
-        if (!$shift || !$shift->is_aktif) {
+        $shift = Shift::find($shiftId);
+        if (! $shift || ! $shift->is_aktif) {
             throw new \Exception('Shift tidak ditemukan atau tidak aktif.');
         }
 
-        // Check apakah ada sesi yang masih "MENGGANTUNG" (sudah masuk tapi belum pulang) secara global
-        $activeSession = Absensi::where('pegawai_id', $pegawai->id)
-            ->whereNotNull('jam_masuk')
-            ->whereNull('jam_pulang')
-            ->first();
+        // CEK JADWAL PER-PEGAWAI (Override tanggal / Pola mingguan)
+        // Jika pegawai punya jadwal terkonfigurasi, jadwal tsb menjadi sumber kebenaran:
+        // - libur terjadwal (shift null) -> tolak absen
+        // - shift yang dipilih tidak sama dengan shift terjadwal -> tolak absen
+        // Jika pegawai TIDAK punya jadwal sama sekali, perilaku lama (bebas pilih shift divisi) tetap berlaku.
+        $jadwalHariIni = $this->jadwalKerjaService->resolveShiftFor($pegawai, today());
+        $adaJadwalPegawai = $jadwalHariIni['scheduled'];
 
-        // Check apakah masih ada sesi aktif di shift mana pun
-        // REVISI USER: Perbolehkan masuk shift baru meskipun shift sebelumnya belum pulang (irisan)
-        /*
-        if ($activeSession) {
-             $shiftName = $activeSession->shift ? $activeSession->shift->nama : 'sebelumnya';
-             throw new \Exception("Anda masih memiliki sesi aktif di {$shiftName}. Silakan absen pulang terlebih dahulu.");
+        if ($adaJadwalPegawai) {
+            $shiftTerjadwal = $jadwalHariIni['shift'];
+
+            if (! $shiftTerjadwal) {
+                throw new \Exception('Hari ini bukan jadwal kerja Anda.');
+            }
+
+            if ((int) $shiftTerjadwal->id !== (int) $shift->id) {
+                throw new \Exception("Shift tidak sesuai jadwal Anda hari ini (Jadwal: {$shiftTerjadwal->nama}).");
+            }
         }
-        */
+
+        // REVISI USER: Perbolehkan masuk shift baru meskipun shift sebelumnya belum pulang (irisan),
+        // jadi sesi yang masih "menggantung" tidak dicek.
 
         // Check apakah sudah absen masuk untuk shift ini (untuk mencegah double entry di shift yang sama)
         // REVISI: Hanya cek sesi hari ini. Sesi kemarin yang lupa checkout dianggap hangus/alpha.
         $existing = Absensi::where('pegawai_id', $pegawai->id)
             ->where('shift_id', $shiftId)
-            ->whereDate('tanggal', today()) // Pastikan hanya cek tanggal hari ini
+            ->onDate(today()) // Pastikan hanya cek tanggal hari ini
             ->first();
 
         if ($existing) {
@@ -105,10 +174,9 @@ class AbsensiService extends BaseService
 
         // CEK HARI LIBUR
         // REVISI: Cek apakah hari ini libur untuk divisi/shift ini
-        $hariLibur = \App\Models\HariLibur::whereDate('tanggal', today())->first();
+        $hariLibur = HariLibur::whereDate('tanggal', today())->first();
         if ($hariLibur) {
-            $isTargetLibur = $hariLibur->is_all_divisi ||
-                (is_array($hariLibur->divisi_ids) && in_array($pegawai->divisi_id, $hariLibur->divisi_ids));
+            $isTargetLibur = $hariLibur->berlakuUntukDivisi($pegawai->divisi_id);
 
             if ($isTargetLibur && $shift->ikut_libur) {
                 throw new \Exception("Hari ini libur: {$hariLibur->nama}. Shift '{$shift->nama}' tidak diizinkan absen.");
@@ -116,9 +184,13 @@ class AbsensiService extends BaseService
         }
 
         // CEK HARI KERJA (Sesuai kolom hari_kerja)
-        $namaHariIni = now()->format('l'); // Monday, Tuesday, etc.
-        if ($shift->hari_kerja && !in_array($namaHariIni, $shift->hari_kerja)) {
-            throw new \Exception("Hari ini ({$namaHariIni}) bukan jadwal hari kerja untuk shift '{$shift->nama}'.");
+        // Dilewati jika pegawai punya jadwal per-pegawai terkonfigurasi (sudah divalidasi di atas,
+        // jadwal per-pegawai menggantikan guard hari_kerja milik shift secara umum).
+        if (! $adaJadwalPegawai) {
+            $namaHariIni = now()->format('l'); // Monday, Tuesday, etc.
+            if ($shift->hari_kerja && ! in_array($namaHariIni, $shift->hari_kerja)) {
+                throw new \Exception("Hari ini ({$namaHariIni}) bukan jadwal hari kerja untuk shift '{$shift->nama}'.");
+            }
         }
 
         // VALIDASI WAKTU MASUK
@@ -129,16 +201,26 @@ class AbsensiService extends BaseService
         // Handle Cross-Day Shift (Misal: 20:00 - 04:00)
         $isCrossDay = $shift->is_cross_day;
 
-        // 1. Tidak boleh absen jika sudah lewat jam pulang (Waktu Shift Habis)
-        if ($now->gt($jamPulang) && !$isCrossDay) {
-            throw new \Exception('Waktu shift ini sudah berakhir.');
+        // 1. Tidak boleh absen terlalu awal (N jam sebelum shift mulai, dari Pengaturan Absensi)
+        $jamDibuka = $this->settingService->getJam(Setting::KEY_BATAS_ABSEN_DIBUKA_JAM);
+        $batasAwal = $jamMasuk->copy()->subHours($jamDibuka);
+        if ($now->lt($batasAwal)) {
+            throw new \Exception('Absen masuk belum dibuka untuk shift ini (Dibuka: '.$batasAwal->format('H:i').').');
         }
 
-        // 2. Tidak boleh absen terlalu awal (Misal: 2 Jam sebelum shift mulai)
-        $batasAwal = $jamMasuk->copy()->subHours(2);
-
-        if ($now->lt($batasAwal)) {
-            throw new \Exception('Absen masuk belum dibuka untuk shift ini (Dibuka: ' . $batasAwal->format('H:i') . ').');
+        // 2. Batas absen masuk: N jam setelah jam masuk shift (dari Pengaturan Absensi)
+        $jamBatasMasuk = $this->settingService->getJam(Setting::KEY_BATAS_ABSEN_MASUK_JAM);
+        $batasAkhirMasuk = $jamMasuk->copy()->addHours($jamBatasMasuk);
+        if (! $isCrossDay) {
+            // Non cross-day: cek langsung
+            if ($now->gt($batasAkhirMasuk)) {
+                throw new \Exception('Waktu absen masuk sudah ditutup (Batas: '.$batasAkhirMasuk->format('H:i').'). Silakan hubungi atasan Anda.');
+            }
+        } else {
+            // Cross-day: pastikan perbandingan waktunya benar melewati tengah malam
+            if ($now->gt($batasAkhirMasuk) && $now->lt($jamPulang->copy()->addDay())) {
+                throw new \Exception('Waktu absen masuk sudah ditutup (Batas: '.$batasAkhirMasuk->format('H:i').'). Silakan hubungi atasan Anda.');
+            }
         }
 
         // Validasi lokasi
@@ -148,7 +230,7 @@ class AbsensiService extends BaseService
             $data['longitude']
         );
 
-        if (!$validasiLokasi['valid']) {
+        if (! $validasiLokasi['valid']) {
             throw new \Exception($validasiLokasi['message']);
         }
 
@@ -180,10 +262,37 @@ class AbsensiService extends BaseService
             'status' => $status,
         ];
 
-        $absensi = $this->create($absensiData);
+        try {
+            $absensi = $this->create($absensiData);
+        } catch (\Throwable $e) {
+            if ($fotoPath) {
+                Storage::disk('public')->delete($fotoPath);
+            }
 
-        // Notify Telegram
-        $this->telegramService->notifyAbsenMasuk($absensi);
+            throw $e;
+        }
+
+        // Relasi sudah di tangan: log dan notifikasi tidak perlu memuatnya lagi
+        $absensi->setRelation('pegawai', $pegawai)->setRelation('shift', $shift);
+
+        $lokasi = $validasiLokasi['kantor_nama'] ?? '-';
+        $this->catatLog(
+            'absen_masuk',
+            $pegawai,
+            $absensi,
+            "{$pegawai->nama_lengkap} absen masuk {$absensiData['jam_masuk']} ({$status}), shift {$shift->nama}, lokasi {$lokasi}",
+            [
+                'tanggal' => today()->toDateString(),
+                'shift' => $shift->nama,
+                'jam' => $absensiData['jam_masuk'],
+                'status' => $status,
+                'lokasi' => $lokasi,
+                'jarak_meter' => isset($validasiLokasi['distance']) ? round($validasiLokasi['distance']) : null,
+                'latitude' => $data['latitude'],
+                'longitude' => $data['longitude'],
+                'device' => $absensiData['device_masuk'],
+            ]
+        );
 
         return $absensi;
     }
@@ -193,6 +302,18 @@ class AbsensiService extends BaseService
      */
     public function absenPulang(Pegawai $pegawai, array $data)
     {
+        $absensi = $this->denganKunciPegawai($pegawai, fn () => $this->prosesAbsenPulang($pegawai, $data));
+
+        // Notify Telegram (setelah commit)
+        $this->telegramService->notifyAbsenPulang($absensi);
+
+        return $absensi;
+    }
+
+    protected function prosesAbsenPulang(Pegawai $pegawai, array $data)
+    {
+        $this->assertTidakSedangIzin($pegawai);
+
         // Check apakah sudah absen masuk hari ini
         // PERBAIKAN: Harus mencari absensi yang OPEN (masuk tapi belum pulang)
 
@@ -209,17 +330,17 @@ class AbsensiService extends BaseService
         // Cari sesi terbaru yang belum pulang
         $existing = $query->orderBy('tanggal', 'desc')->orderBy('jam_masuk', 'desc')->first();
 
-        if (!$existing) {
-            throw new \Exception('Tidak ditemukan data absen masuk yang aktif (belum pulang)' . ($shiftId ? ' untuk shift ini.' : '.'));
+        if (! $existing) {
+            throw new \Exception('Tidak ditemukan data absen masuk yang aktif (belum pulang)'.($shiftId ? ' untuk shift ini.' : '.'));
         }
 
         // VALIDASI STRICT SAME DAY
         // Jika tanggal absensi TIDAK sama dengan hari ini, tolak.
         // KECUALI jika shift tersebut adalah CROSS DAY
-        if (!$existing->tanggal->isToday()) {
+        if (! $existing->tanggal->isToday()) {
             $shift = $existing->shift;
-            if (!$shift || !$shift->is_cross_day) {
-                throw new \Exception("Maaf, Anda tidak dapat melakukan absen pulang karena sudah berganti hari. Sesi tanggal " . $existing->tanggal->format('d-m-Y') . " dianggap tidak lengkap (Alpha).");
+            if (! $shift || ! $shift->is_cross_day) {
+                throw new \Exception('Maaf, Anda tidak dapat melakukan absen pulang karena sudah berganti hari. Sesi tanggal '.$existing->tanggal->format('d-m-Y').' dianggap tidak lengkap (Alpha).');
             }
 
             // Untuk Cross Day, maksimal pulang adalah jam yang ditentukan (misal jam 01:00 pagi besoknya)
@@ -232,24 +353,26 @@ class AbsensiService extends BaseService
             $now = now();
 
             // Perbaikan logic cross-day: jam pulang harus berbasis pada tanggal absen masuk
-            $jamPulang = Carbon::parse($existing->tanggal->format('Y-m-d') . ' ' . $shift->jam_pulang->format('H:i:s'));
+            $jamPulang = Carbon::parse($existing->tanggal->format('Y-m-d').' '.$shift->jam_pulang->format('H:i:s'));
 
             if ($shift->is_cross_day) {
                 // Jam pulang adalah besoknya dari tanggal jam masuk
                 $jamPulang->addDay();
             }
 
-            // VALIDASI BATAS MAKSIMAL: 2 jam setelah jam pulang shift
-            $batasMaksimalPulang = $jamPulang->copy()->addHours(2);
+            // VALIDASI BATAS MAKSIMAL: N jam setelah jam pulang shift (dari Pengaturan Absensi)
+            $batasMaksimalPulang = $jamPulang->copy()->addHours(
+                $this->settingService->getJam(Setting::KEY_BATAS_ABSEN_PULANG_JAM)
+            );
 
             if ($now->gt($batasMaksimalPulang)) {
-                throw new \Exception("Waktu absen pulang sudah melewati batas maksimal. Batas pulang: " . $batasMaksimalPulang->format('H:i'));
+                throw new \Exception('Waktu absen pulang sudah melewati batas maksimal. Batas pulang: '.$batasMaksimalPulang->format('H:i'));
             }
 
             // Jika pulang lebih awal, keterangan wajib ada
             if ($now->lt($jamPulang)) {
                 if (empty($data['keterangan'])) {
-                    throw new \Exception("Anda pulang lebih awal (Jadwal: " . $jamPulang->format('H:i') . "). Harap berikan alasan pulang.");
+                    throw new \Exception('Anda pulang lebih awal (Jadwal: '.$jamPulang->format('H:i').'). Harap berikan alasan pulang.');
                 }
             }
         }
@@ -261,7 +384,7 @@ class AbsensiService extends BaseService
             $data['longitude']
         );
 
-        if (!$validasiLokasi['valid']) {
+        if (! $validasiLokasi['valid']) {
             throw new \Exception($validasiLokasi['message']);
         }
 
@@ -288,11 +411,54 @@ class AbsensiService extends BaseService
         ]);
 
         $absensi = $existing->fresh();
+        $absensi->setRelation('shift', $existing->shift)->setRelation('pegawai', $pegawai);
 
-        // Notify Telegram
-        $this->telegramService->notifyAbsenPulang($absensi);
+        $lokasi = $validasiLokasi['kantor_nama'] ?? '-';
+        $jamPulangAbsen = now()->format('H:i:s');
+        $namaShift = $absensi->shift?->nama ?? '-';
+        $this->catatLog(
+            'absen_pulang',
+            $pegawai,
+            $absensi,
+            "{$pegawai->nama_lengkap} absen pulang {$jamPulangAbsen}, shift {$namaShift}, lokasi {$lokasi}",
+            [
+                'tanggal' => $absensi->tanggal->toDateString(),
+                'shift' => $namaShift,
+                'jam' => $jamPulangAbsen,
+                'jam_masuk' => $absensi->jam_masuk?->format('H:i:s'),
+                'lokasi' => $lokasi,
+                'jarak_meter' => isset($validasiLokasi['distance']) ? round($validasiLokasi['distance']) : null,
+                'latitude' => $data['latitude'],
+                'longitude' => $data['longitude'],
+                'keterangan' => $data['keterangan'] ?? null,
+                'device' => $data['device'] ?? request()->header('User-Agent'),
+            ]
+        );
 
         return $absensi;
+    }
+
+    /**
+     * Catat absen ke activity log; kegagalan mencatat tidak boleh menggagalkan absen
+     */
+    protected function catatLog(string $action, Pegawai $pegawai, Absensi $absensi, string $deskripsi, array $properties): void
+    {
+        try {
+            ActivityLog::create([
+                'user_id' => $pegawai->user_id,
+                'user_name' => $pegawai->nama_lengkap,
+                'action' => $action,
+                'module' => 'absensi',
+                'description' => $deskripsi,
+                'subject_type' => Absensi::class,
+                'subject_id' => $absensi->id,
+                'properties' => $properties,
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**
@@ -316,7 +482,7 @@ class AbsensiService extends BaseService
         }
 
         // Check apakah dalam radius salah satu lokasi
-        $locations = $lokasiDiizinkan->map(fn($k) => [
+        $locations = $lokasiDiizinkan->map(fn ($k) => [
             'id' => $k->id,
             'nama' => $k->nama,
             'latitude' => $k->latitude,
@@ -326,15 +492,16 @@ class AbsensiService extends BaseService
 
         $nearest = LocationHelper::getNearestLocation($latitude, $longitude, $locations);
 
-        if (!$nearest) {
+        if (! $nearest) {
             return [
                 'valid' => false,
                 'message' => 'Gagal memvalidasi lokasi.',
             ];
         }
 
-        if (!$nearest['is_within_radius']) {
+        if (! $nearest['is_within_radius']) {
             $distance = LocationHelper::formatDistance($nearest['distance']);
+
             return [
                 'valid' => false,
                 'message' => "Anda berada di luar radius absensi. Jarak ke {$nearest['location']['nama']}: {$distance} (Radius: {$nearest['location']['radius_meter']}m)",
@@ -361,7 +528,7 @@ class AbsensiService extends BaseService
         $divisi = $pegawai->divisi;
 
         // Jika tidak punya shift, atau shift tidak punya jam masuk, anggap Hadir
-        if (!$shift || !$shift->jam_masuk) {
+        if (! $shift || ! $shift->jam_masuk) {
             return 'Tepat Waktu';
         }
 
@@ -380,13 +547,14 @@ class AbsensiService extends BaseService
 
         return 'Tepat Waktu';
     }
+
     /**
      * Determine status kehadiran (Hadir/Terlambat) based on specific shift
      */
     protected function determineStatusByShift(Pegawai $pegawai, $shift, Carbon $waktuAbsen): string
     {
         // Jika shift tidak punya jam masuk, anggap Hadir
-        if (!$shift || !$shift->jam_masuk) {
+        if (! $shift || ! $shift->jam_masuk) {
             return 'Tepat Waktu';
         }
 
@@ -406,10 +574,11 @@ class AbsensiService extends BaseService
 
         return 'Tepat Waktu';
     }
+
     /**
      * Get rekap absensi per divisi
      */
-    public function getRekapPerDivisi(string $startDate = null, string $endDate = null)
+    public function getRekapPerDivisi(?string $startDate = null, ?string $endDate = null)
     {
         $startDate = $startDate ?? today()->toDateString();
         $endDate = $endDate ?? $startDate;
@@ -426,7 +595,7 @@ class AbsensiService extends BaseService
                 DB::raw("COUNT(DISTINCT CASE WHEN absensis.status = 'Tepat Waktu' AND absensis.jam_pulang IS NOT NULL THEN absensis.pegawai_id END) as hadir"),
                 DB::raw("COUNT(DISTINCT CASE WHEN absensis.status = 'Terlambat' AND absensis.jam_pulang IS NOT NULL THEN absensis.pegawai_id END) as terlambat"),
                 DB::raw("COUNT(DISTINCT CASE WHEN absensis.status IN ('Izin', 'Cuti', 'Sakit') THEN absensis.pegawai_id END) as izin"),
-                DB::raw("SUM(
+                DB::raw('SUM(
                     CASE 
                         WHEN absensis.jam_masuk IS NOT NULL AND absensis.jam_pulang IS NOT NULL THEN
                             CASE 
@@ -437,7 +606,7 @@ class AbsensiService extends BaseService
                             END
                         ELSE 0 
                     END
-                ) as total_menit")
+                ) as total_menit')
             )
             ->groupBy('divisis.id', 'divisis.nama');
 
@@ -446,7 +615,8 @@ class AbsensiService extends BaseService
         return $data->map(function ($item) {
             $jam = floor($item->total_menit / 60);
             $menit = $item->total_menit % 60;
-            $item->total_jam_format = "{$jam} Jam" . ($menit > 0 ? " {$menit} Menit" : "");
+            $item->total_jam_format = "{$jam} Jam".($menit > 0 ? " {$menit} Menit" : '');
+
             return $item;
         });
     }
@@ -454,114 +624,111 @@ class AbsensiService extends BaseService
     /**
      * Get statistik absensi
      */
-    public function getStatistik(string $tanggal = null)
+    public function getStatistik(?string $tanggal = null, ?Collection $absensis = null, ?int $belumAbsen = null)
     {
         $tanggal = $tanggal ?? today()->toDateString();
         $totalPegawai = Pegawai::aktif()->count();
 
-        $absensis = Absensi::whereDate('tanggal', $tanggal)->get();
+        // Dashboard sudah memuat absensi hari itu dan daftar belum absen; pakai ulang, jangan query lagi
+        $absensis ??= Absensi::onDate($tanggal)->get();
 
         return [
             'total_pegawai' => $totalPegawai,
             'sudah_absen' => $absensis->whereNotNull('jam_masuk')->unique('pegawai_id')->count(),
-            'belum_absen' => $totalPegawai - $absensis->whereNotNull('jam_masuk')->unique('pegawai_id')->count(),
+            'belum_absen' => $belumAbsen ?? $this->repository->getBelumAbsenHariIni($tanggal)->count(),
             'hadir' => $absensis->where('status', 'Tepat Waktu')->whereNotNull('jam_pulang')->unique('pegawai_id')->count(),
             'terlambat' => $absensis->where('status', 'Terlambat')->unique('pegawai_id')->count(),
             'izin' => $absensis->whereIn('status', ['Izin', 'Cuti', 'Sakit'])->count(),
         ];
     }
+
     /**
      * Get statistik absensi untuk satu pegawai dalam satu bulan
      */
-    public function getStatistikPegawai($pegawaiId, $bulan, $tahun)
+    public function getStatistikPegawai($pegawaiId, $bulan, $tahun, ?Pegawai $pegawai = null, ?Collection $absensis = null, ?string $sejak = null)
     {
-        $pegawai = Pegawai::with('shift')->find($pegawaiId);
+        // Rekap/export sudah memuat pegawai (+shift) dan absensi bulan itu sekali untuk semua
+        // pegawai; kirim di sini agar tidak ada query per pegawai. Absensi harus memuat relasi shift.
+        $pegawai ??= Pegawai::with('shift')->find($pegawaiId);
         $shift = $pegawai ? $pegawai->shift : null;
 
-        $absensis = $this->repository->getByPegawaiBulan($pegawaiId, $bulan, $tahun);
+        $absensis = $absensis !== null
+            ? $absensis->sortByDesc('tanggal')->values()
+            : $this->repository->getByPegawaiBulan($pegawaiId, $bulan, $tahun);
+
+        // Toleransi pulang (jam) dibaca sekali, dipakai semua closure rekap di bawah
+        // agar penentuan Alpha/Hadir konsisten dengan validasi di absenPulang().
+        $jamToleransiPulang = $this->settingService->getJam(Setting::KEY_BATAS_ABSEN_PULANG_JAM);
 
         // Hitung total hari kerja efektif (Termasuk Hari Ini)
         $detailHariKerja = $this->getDetailHariKerjaForEmployee($pegawai, $bulan, $tahun);
         $totalHariKerja = $detailHariKerja['total'];
 
         // Hari Aktif (Hadir/Telat/Izin yang Sah)
-        $daysActive = $absensis->filter(function ($item) {
+        $daysActive = $absensis->filter(function ($item) use ($jamToleransiPulang) {
             $allIzinTypes = ['Izin', 'Sakit', 'Cuti', 'Izin Pribadi', 'Cuti Tahunan', 'Cuti Melahirkan', 'Cuti Menikah', 'Cuti Duka', 'Dinas Luar Kota'];
-            if (in_array($item->status, $allIzinTypes))
+            if (in_array($item->status, $allIzinTypes)) {
                 return true;
+            }
 
-            // Hadir/Telat harus ada jam_pulang (Tuntas) ATAU masih dalam toleransi jam kerja (belum 2 jam dari batas pulang)
-            if (!is_null($item->jam_pulang))
+            // Hadir/Telat harus ada jam_pulang (Tuntas) ATAU masih dalam toleransi jam kerja
+            if (! is_null($item->jam_pulang)) {
                 return true;
+            }
 
-            if (!is_null($item->jam_masuk) && $item->shift) {
-                // Tentukan batas kepulangan (2 jam setelah shift selesai)
-                $batasPulang = \Carbon\Carbon::parse($item->tanggal->format('Y-m-d') . ' ' . $item->shift->jam_pulang->format('H:i:s'));
+            if (! is_null($item->jam_masuk) && $item->shift) {
+                // Tentukan batas kepulangan (N jam setelah shift selesai)
+                $batasPulang = Carbon::parse($item->tanggal->format('Y-m-d').' '.$item->shift->jam_pulang->format('H:i:s'));
                 if ($item->shift->is_cross_day) {
                     $batasPulang->addDay();
                 }
-                $batasPulang->addHours(2);
+                $batasPulang->addHours($jamToleransiPulang);
 
                 // Jika SEKARANG belum melewati batas kepulangan, anggap sebagai Hadir sementara (Active)
-                if (now()->lte($batasPulang))
+                if (now()->lte($batasPulang)) {
                     return true;
+                }
 
                 // Jika sudah melewati batas dan belum absen pulang, berarti tidak dihitung hadir (Alpha)
             }
+
             return false;
-        })->unique(fn($i) => $i->tanggal->format('Y-m-d'))->count();
+        })->unique(fn ($i) => $i->tanggal->format('Y-m-d'))->count();
 
-        // Ambil juga data Izin yang masih Pending (agar tidak dianggap Alpha)
+        // Hanya izin yang sudah di-approve yang sah. Izin Pending TIDAK menggugurkan alpha
+        // (hari tetap dihitung alpha sampai izin disetujui & record absensi izin dibuat).
         $pendingIzinDates = [];
-        $pendingIzins = \App\Models\Izin::where('pegawai_id', $pegawaiId)
-            ->where('status_approval', 'Pending')
-            ->where(function($q) use ($bulan, $tahun) {
-                $startOfMonth = \Carbon\Carbon::create($tahun, $bulan, 1)->startOfMonth();
-                $endOfMonth = \Carbon\Carbon::create($tahun, $bulan, 1)->endOfMonth();
-                
-                $q->where('tgl_mulai', '<=', $endOfMonth)
-                  ->where('tgl_selesai', '>=', $startOfMonth);
-            })->get();
-
-        foreach ($pendingIzins as $pIzin) {
-            $curr = $pIzin->tgl_mulai->copy();
-            $endIzin = $pIzin->tgl_selesai->copy();
-            while ($curr <= $endIzin) {
-                if ($curr->month == $bulan && $curr->year == $tahun) {
-                    $pendingIzinDates[] = $curr->format('Y-m-d');
-                }
-                $curr->addDay();
-            }
-        }
-        $pendingIzinDates = array_unique($pendingIzinDates);
 
         // Hitung Alpha (Hari Kerja yang tidak ada di rekaman absensi MASUK dan PULANG yang lengkap)
-        $datesWithPresence = $absensis->filter(function ($item) {
+        $datesWithPresence = $absensis->filter(function ($item) use ($jamToleransiPulang) {
             $allIzinTypes = ['Izin', 'Sakit', 'Cuti', 'Izin Pribadi', 'Cuti Tahunan', 'Cuti Melahirkan', 'Cuti Menikah', 'Cuti Duka', 'Dinas Luar Kota'];
             // 1. Jika statusnya izin/cuti resmi yang sah, dianggap hadir (bukan alpha)
-            if (in_array($item->status, $allIzinTypes))
+            if (in_array($item->status, $allIzinTypes)) {
                 return true;
+            }
 
             // 2. Jika sudah ada absen pulang, aman.
-            if (!is_null($item->jam_pulang))
+            if (! is_null($item->jam_pulang)) {
                 return true;
+            }
 
             // 3. Jika baru absen masuk SAJA form hari sebelumnya atau hari ini, cek toleransi kepulangan
-            if (!is_null($item->jam_masuk) && $item->shift) {
-                $batasPulang = \Carbon\Carbon::parse($item->tanggal->format('Y-m-d') . ' ' . $item->shift->jam_pulang->format('H:i:s'));
+            if (! is_null($item->jam_masuk) && $item->shift) {
+                $batasPulang = Carbon::parse($item->tanggal->format('Y-m-d').' '.$item->shift->jam_pulang->format('H:i:s'));
                 if ($item->shift->is_cross_day) {
                     $batasPulang->addDay();
                 }
-                $batasPulang->addHours(2); // Toleransi 2 jam
+                $batasPulang->addHours($jamToleransiPulang);
 
                 // Jika sekarang belum melewati batas pulang, JANGAN hitung Alpha dulu (Dianggap Hadir/Pending)
-                if (now()->lte($batasPulang))
+                if (now()->lte($batasPulang)) {
                     return true;
+                }
             }
 
             // Jika sudah lewat toleransi pulang dan dia belum klik absen pulang, GUGUR (Alpha)
             return false;
-        })->pluck('tanggal')->map(fn($d) => $d->format('Y-m-d'))->toArray();
+        })->pluck('tanggal')->map(fn ($d) => $d->format('Y-m-d'))->toArray();
 
         // Gabungkan dengan tanggal izin pending agar tidak dianggap Alpha
         $datesWithPresence = array_unique(array_merge($datesWithPresence, $pendingIzinDates));
@@ -570,96 +737,174 @@ class AbsensiService extends BaseService
         $alphaDates = [];
         $todayStr = today()->toDateString();
         foreach ($detailHariKerja['working_dates'] as $workingDate) {
+            if ($sejak && $workingDate < $sejak) {
+                continue;
+            }
+
             // JANGAN hitung Alpha untuk hari ini jika belum lewat (biar tidak kaget Alpha di pagi hari)
             if ($workingDate === $todayStr) {
-                if (in_array($workingDate, $datesWithPresence)) continue;
+                if (in_array($workingDate, $datesWithPresence)) {
+                    continue;
+                }
+
                 // Jika belum ada record, skip hari ini (Alpha baru dihitung besok)
                 continue;
             }
 
-            if (!in_array($workingDate, $datesWithPresence)) {
+            if (! in_array($workingDate, $datesWithPresence)) {
                 $alphaDates[] = $workingDate;
             }
         }
+
+        // Shift 7 hari (libur bergilir): masuk di luar Senin-Sabtu/hari libur menggantikan hari yang kosong
+        $hariPengganti = [];
+        if ($this->liburBergilir($pegawai)) {
+            $hariPengganti = $absensis->toBase()->whereNotNull('jam_masuk')
+                ->map(fn ($item) => $item->tanggal->format('Y-m-d'))
+                ->intersect($datesWithPresence)
+                ->diff($detailHariKerja['working_dates'])
+                ->unique()->values()->all();
+            $alphaDates = $this->gantiAlpha($alphaDates, $hariPengganti);
+        }
+
         $alphaCount = count($alphaDates);
 
-        $tepatWaktu = $absensis->filter(function ($item) {
-            if (!in_array($item->status, ['Tepat Waktu', 'Hadir']))
+        $tepatWaktu = $absensis->filter(function ($item) use ($jamToleransiPulang) {
+            if (! in_array($item->status, ['Tepat Waktu', 'Hadir'])) {
                 return false;
-            if (!is_null($item->jam_pulang))
-                return true; // Udah pulang ya dihitung hadir
+            }
+            if (! is_null($item->jam_pulang)) {
+                return true;
+            } // Udah pulang ya dihitung hadir
 
             // Cek toleransi jika gantung
-            if (!is_null($item->jam_masuk) && $item->shift) {
-                $batasPulang = \Carbon\Carbon::parse($item->tanggal->format('Y-m-d') . ' ' . $item->shift->jam_pulang->format('H:i:s'));
-                if ($item->shift->is_cross_day)
+            if (! is_null($item->jam_masuk) && $item->shift) {
+                $batasPulang = Carbon::parse($item->tanggal->format('Y-m-d').' '.$item->shift->jam_pulang->format('H:i:s'));
+                if ($item->shift->is_cross_day) {
                     $batasPulang->addDay();
-                $batasPulang->addHours(2);
-                if (now()->lte($batasPulang))
-                    return true; // Masih aktif
+                }
+                $batasPulang->addHours($jamToleransiPulang);
+                if (now()->lte($batasPulang)) {
+                    return true;
+                } // Masih aktif
             }
-            return false;
-        })->unique(fn($i) => $i->tanggal->format('Y-m-d'))->count();
 
-        $terlambat = $absensis->filter(function ($item) {
-            if ($item->status !== 'Terlambat')
+            return false;
+        })->unique(fn ($i) => $i->tanggal->format('Y-m-d'))->count();
+
+        $terlambat = $absensis->filter(function ($item) use ($jamToleransiPulang) {
+            if ($item->status !== 'Terlambat') {
                 return false;
-            if (!is_null($item->jam_pulang))
+            }
+            if (! is_null($item->jam_pulang)) {
                 return true;
+            }
 
             // Cek toleransi
-            if (!is_null($item->jam_masuk) && $item->shift) {
-                $batasPulang = \Carbon\Carbon::parse($item->tanggal->format('Y-m-d') . ' ' . $item->shift->jam_pulang->format('H:i:s'));
-                if ($item->shift->is_cross_day)
+            if (! is_null($item->jam_masuk) && $item->shift) {
+                $batasPulang = Carbon::parse($item->tanggal->format('Y-m-d').' '.$item->shift->jam_pulang->format('H:i:s'));
+                if ($item->shift->is_cross_day) {
                     $batasPulang->addDay();
-                $batasPulang->addHours(2);
-                if (now()->lte($batasPulang))
+                }
+                $batasPulang->addHours($jamToleransiPulang);
+                if (now()->lte($batasPulang)) {
                     return true;
+                }
             }
-            return false;
-        })->unique(fn($i) => $i->tanggal->format('Y-m-d'))->count();
 
-        $dinasWork = $absensis->filter(fn($item) => in_array($item->status, ['Dinas Luar Kota', 'Tugas']))->unique(fn($i) => $i->tanggal->format('Y-m-d'))->count();
+            return false;
+        })->unique(fn ($i) => $i->tanggal->format('Y-m-d'))->count();
+
+        $dinasWork = $absensis->filter(fn ($item) => in_array($item->status, ['Dinas Luar Kota', 'Tugas']))->unique(fn ($i) => $i->tanggal->format('Y-m-d'))->count();
 
         // Sesuai Request: Record yang ada Jam Masuk (meskipun statusnya Izin/Info) harus masuk hitungan Hadir
-        $othersWithJam = $absensis->filter(function ($item) {
+        $othersWithJam = $absensis->filter(function ($item) use ($jamToleransiPulang) {
             $sudahDihitung = in_array($item->status, ['Tepat Waktu', 'Hadir', 'Terlambat', 'Dinas Luar Kota', 'Tugas']);
-            if ($sudahDihitung || is_null($item->jam_masuk))
+            if ($sudahDihitung || is_null($item->jam_masuk)) {
                 return false;
+            }
 
             // Cek syarat lengkap (ada pulang atau masih toleransi)
-            if (!is_null($item->jam_pulang))
+            if (! is_null($item->jam_pulang)) {
                 return true;
-            if ($item->shift) {
-                $batasPulang = \Carbon\Carbon::parse($item->tanggal->format('Y-m-d') . ' ' . $item->shift->jam_pulang->format('H:i:s'));
-                if ($item->shift->is_cross_day)
-                    $batasPulang->addDay();
-                $batasPulang->addHours(2);
-                if (now()->lte($batasPulang))
-                    return true;
             }
+            if ($item->shift) {
+                $batasPulang = Carbon::parse($item->tanggal->format('Y-m-d').' '.$item->shift->jam_pulang->format('H:i:s'));
+                if ($item->shift->is_cross_day) {
+                    $batasPulang->addDay();
+                }
+                $batasPulang->addHours($jamToleransiPulang);
+                if (now()->lte($batasPulang)) {
+                    return true;
+                }
+            }
+
             return false;
-        })->unique(fn($i) => $i->tanggal->format('Y-m-d'))->count();
+        })->unique(fn ($i) => $i->tanggal->format('Y-m-d'))->count();
 
         return [
             'hadir' => $tepatWaktu + $terlambat + $dinasWork + $othersWithJam, // Total Hadir Fisik / Berjam-jam
             'tepat_waktu' => $tepatWaktu,
             'terlambat' => $terlambat,
             'izin' => collect(array_merge(
-                $absensis->whereIn('status', ['Izin', 'Sakit', 'Cuti', 'Izin Pribadi', 'Cuti Tahunan', 'Cuti Melahirkan', 'Cuti Menikah', 'Cuti Duka', 'Dinas Luar Kota'])->pluck('tanggal')->map(fn($d) => $d->format('Y-m-d'))->toArray(),
+                $absensis->whereIn('status', ['Izin', 'Sakit', 'Cuti', 'Izin Pribadi', 'Cuti Tahunan', 'Cuti Melahirkan', 'Cuti Menikah', 'Cuti Duka', 'Dinas Luar Kota'])->pluck('tanggal')->map(fn ($d) => $d->format('Y-m-d'))->toArray(),
                 $pendingIzinDates
             ))->unique()->count(),
             'cepat_pulang' => $absensis->filter(function ($item) {
-                if (!$item->jam_pulang || !$item->shift)
+                if (! $item->jam_pulang || ! $item->shift) {
                     return false;
-                $jam_pulang = \Carbon\Carbon::parse($item->jam_pulang->format('H:i:s'));
-                $shift_pulang = \Carbon\Carbon::parse($item->shift->jam_pulang->format('H:i:s'));
+                }
+                $jam_pulang = Carbon::parse($item->jam_pulang->format('H:i:s'));
+                $shift_pulang = Carbon::parse($item->shift->jam_pulang->format('H:i:s'));
+
                 return $jam_pulang->lt($shift_pulang);
             })->count(),
             'alfa' => $alphaCount,
             'alpha_dates' => $alphaDates,
+            'hari_pengganti' => $hariPengganti,
             'total_hari_kerja' => $totalHariKerja,
         ];
+    }
+
+    /**
+     * Pegawai yang shiftnya (terdaftar, atau shift divisinya) mencakup hari Minggu.
+     * Targetnya Senin-Sabtu, hari liburnya boleh hari apa saja.
+     */
+    protected function liburBergilir(?Pegawai $pegawai): bool
+    {
+        if (! $pegawai) {
+            return false;
+        }
+
+        if ($pegawai->shift) {
+            return in_array('Sunday', (array) $pegawai->shift->hari_kerja);
+        }
+
+        $this->divisiShiftMinggu ??= Shift::where('is_aktif', true)->get()
+            ->filter(fn (Shift $shift) => in_array('Sunday', (array) $shift->hari_kerja))
+            ->pluck('divisi_id')->all();
+
+        return in_array($pegawai->divisi_id, $this->divisiShiftMinggu);
+    }
+
+    /**
+     * Tiap hari pengganti menghapus satu tanggal alpha yang paling dekat dengannya.
+     */
+    private function gantiAlpha(array $alphaDates, array $hariPengganti): array
+    {
+        sort($hariPengganti);
+
+        foreach ($hariPengganti as $pengganti) {
+            if (! $alphaDates) {
+                break;
+            }
+
+            $jarak = array_map(fn ($tanggal) => abs(strtotime($tanggal) - strtotime($pengganti)), $alphaDates);
+            unset($alphaDates[array_search(min($jarak), $jarak)]);
+            $alphaDates = array_values($alphaDates);
+        }
+
+        return $alphaDates;
     }
 
     /**
@@ -667,36 +912,52 @@ class AbsensiService extends BaseService
      */
     private function getHariKerjaEfektifSampaiKemarin($bulan, $tahun, $excludeSundays)
     {
-        $start = \Carbon\Carbon::createFromDate($tahun, $bulan, 1)->startOfMonth();
-        $end = \Carbon\Carbon::today()->subDay();
+        $start = Carbon::createFromDate($tahun, $bulan, 1)->startOfMonth();
+        $end = Carbon::today()->subDay();
 
         // Jika kita sedang melihat bulan lalu, gunakan akhir bulan tersebut
-        $bulanLalu = \Carbon\Carbon::createFromDate($tahun, $bulan, 1)->endOfMonth();
+        $bulanLalu = Carbon::createFromDate($tahun, $bulan, 1)->endOfMonth();
         if ($end->gt($bulanLalu)) {
             $end = $bulanLalu;
         }
 
         // Kalau tanggal 1 bulan ini saja belum sampai kemarin (Awal bulan)
-        if ($end->lt($start))
+        if ($end->lt($start)) {
             return 0;
+        }
 
         return $this->getHariKerjaEfektifDenganEnd($start, $end, $excludeSundays);
     }
 
     private function getHariKerjaEfektifDenganEnd($start, $end, $excludeSundays)
     {
-        $holidays = \App\Models\HariLibur::whereBetween('tanggal', [$start->format('Y-m-d'), $end->format('Y-m-d')])->pluck('tanggal')->map(fn($d) => $d->format('Y-m-d'))->toArray();
+        $holidays = HariLibur::whereBetween('tanggal', [$start->format('Y-m-d'), $end->format('Y-m-d')])->pluck('tanggal')->map(fn ($d) => $d->format('Y-m-d'))->toArray();
         $count = 0;
         $current = $start->copy();
         while ($current <= $end) {
             $isHoliday = in_array($current->format('Y-m-d'), $holidays);
             $isSunday = $current->isSunday();
-            if (!$isHoliday && !($excludeSundays && $isSunday)) {
+            if (! $isHoliday && ! ($excludeSundays && $isSunday)) {
                 $count++;
             }
             $current->addDay();
         }
+
         return $count;
+    }
+
+    /**
+     * Hari libur dalam rentang, dibaca sekali per request untuk rentang yang sama
+     * (rekap menghitung hari kerja untuk setiap pegawai).
+     */
+    protected function hariLiburAntara(Carbon $start, Carbon $end): Collection
+    {
+        $key = $start->format('Y-m-d').'|'.$end->format('Y-m-d');
+
+        return $this->hariLiburMemo[$key] ??= HariLibur::whereBetween('tanggal', [
+            $start->format('Y-m-d'),
+            $end->format('Y-m-d'),
+        ])->get();
     }
 
     /**
@@ -716,17 +977,14 @@ class AbsensiService extends BaseService
             $end = now();
         }
 
-        $holidays = \App\Models\HariLibur::whereBetween('tanggal', [
-            $start->format('Y-m-d'),
-            $end->format('Y-m-d')
-        ])->get();
+        $holidays = $this->hariLiburAntara($start, $end);
 
         $details = [
             'total' => 0,
             'holidays' => $holidays,
             'period_end' => $end,
             'working_dates' => [],
-            'sundays' => []
+            'sundays' => [],
         ];
 
         $current = $start->copy();
@@ -743,7 +1001,7 @@ class AbsensiService extends BaseService
                 $details['sundays'][] = $dateStr;
             }
 
-            if (!$isHoliday && !($excludeSundays && $isSunday)) {
+            if (! $isHoliday && ! ($excludeSundays && $isSunday)) {
                 $details['total']++;
                 $details['working_dates'][] = $dateStr;
             }
@@ -766,16 +1024,16 @@ class AbsensiService extends BaseService
         }
 
         $shift = $pegawai ? $pegawai->shift : null;
-        $hariKerjaSesuaiShift = $shift ? $shift->hari_kerja : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        // Shift tanpa hari_kerja (null) diperlakukan seperti pegawai tanpa shift: Senin-Sabtu
+        $hariKerjaSesuaiShift = $shift && is_array($shift->hari_kerja) && ! $this->liburBergilir($pegawai)
+            ? $shift->hari_kerja
+            : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-        $holidays = \App\Models\HariLibur::whereBetween('tanggal', [
-            $start->format('Y-m-d'),
-            $end->format('Y-m-d')
-        ])->get();
+        $holidays = $this->hariLiburAntara($start, $end);
 
         $details = [
             'total' => 0,
-            'working_dates' => []
+            'working_dates' => [],
         ];
 
         $current = $start->copy();
@@ -788,7 +1046,7 @@ class AbsensiService extends BaseService
 
             if ($isJadwalKerja) {
                 // 2. Cek apakah ini hari libur untuk dia
-                $holidayToday = $holidays->first(fn($h) => $h->tanggal->format('Y-m-d') == $dateStr);
+                $holidayToday = $holidays->first(fn ($h) => $h->tanggal->format('Y-m-d') == $dateStr);
                 $isHolidayForHim = false;
 
                 if ($holidayToday) {
@@ -797,15 +1055,15 @@ class AbsensiService extends BaseService
                         (is_array($holidayToday->divisi_ids) && in_array($pegawai->divisi_id, $holidayToday->divisi_ids));
 
                     if ($isTargetHoliday) {
-                        // Jika pegawai punya shift, cek pengaturan ikut_libur. 
+                        // Jika pegawai punya shift, cek pengaturan ikut_libur.
                         // Jika tidak punya shift, default dianggap ikut libur nasional.
-                        if (!$shift || $shift->ikut_libur) {
+                        if (! $shift || $shift->ikut_libur) {
                             $isHolidayForHim = true;
                         }
                     }
                 }
 
-                if (!$isHolidayForHim) {
+                if (! $isHolidayForHim) {
                     $details['total']++;
                     $details['working_dates'][] = $dateStr;
                 }

@@ -106,6 +106,7 @@ class AbsensiMasterSeeder extends Seeder
                 'nama' => 'Cuti Tahunan',
                 'butuh_surat' => false,
                 'max_hari' => 12,
+                'kuota_tahunan' => 12,
                 'keterangan' => 'Cuti tahunan pegawai, maksimal 12 hari per tahun',
                 'is_aktif' => true,
             ],

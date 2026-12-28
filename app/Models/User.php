@@ -4,8 +4,10 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
+use App\Services\RoleAccessCache;
 use App\Traits\LogsActivity;
 use Illuminate\Notifications\Notifiable;
 
@@ -24,11 +26,22 @@ class User extends Authenticatable
         'email',
         'password',
         'role_id',
+        'mitra_id',
     ];
 
     public function role()
     {
         return $this->belongsTo(Role::class);
+    }
+
+    public function mitra(): BelongsTo
+    {
+        return $this->belongsTo(Mitra::class);
+    }
+
+    public function isMitraUser(): bool
+    {
+        return !is_null($this->mitra_id);
     }
 
     /**
@@ -56,12 +69,7 @@ class User extends Authenticatable
 
     public function hasPermission($menuSlug, $action)
     {
-        if (!$this->role) return false;
-
-        $menu = $this->role->menus()->where('menus.slug', $menuSlug)->first();
-        if (!$menu) return false;
-
-        return (bool) $menu->pivot->{"can_{$action}"};
+        return app(RoleAccessCache::class)->can($this->role, $menuSlug, $action);
     }
 
     public function pegawai()

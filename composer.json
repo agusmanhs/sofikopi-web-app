@@ -10,6 +10,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "barryvdh/laravel-dompdf": "^3.1",
         "darkaonline/l5-swagger": "^9.0",
         "intervention/image": "^3.11",
         "laravel/framework": "^12.0",
@@ -17,6 +18,7 @@
         "laravel/tinker": "^2.10.1",
         "maatwebsite/excel": "^3.1",
         "masbug/flysystem-google-drive-ext": "^2.4",
+        "sentry/sentry-laravel": "^4.27",
         "spatie/laravel-backup": "^9.3"
     },
     "require-dev": {

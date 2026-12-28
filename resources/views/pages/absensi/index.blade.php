@@ -215,6 +215,24 @@
       <div class="row">
          <!-- Main Absensi Panel -->
          <div class="col-lg-8">
+            @if ($absenDitutup ?? false)
+               <div class="alert alert-danger border-0 shadow-sm mb-4" role="alert">
+                  <div class="d-flex align-items-start">
+                     <div class="me-3" style="font-size: 1.5rem;">
+                        <i class="ri-time-line"></i>
+                     </div>
+                     <div>
+                        <h6 class="alert-heading fw-bold mb-1">Absen Masuk Sudah Ditutup</h6>
+                        <p class="mb-0 small">
+                           Batas absen masuk untuk shift <strong>{{ $shift->nama ?? '-' }}</strong> adalah pukul
+                           <strong>{{ $batasAkhirMasuk ?? '-' }}</strong> ({{ $batasMasukJam ?? '-' }} jam setelah jadwal masuk).
+                           Silakan hubungi atasan Anda untuk tindak lanjut.
+                        </p>
+                     </div>
+                  </div>
+               </div>
+            @endif
+
             <div class="card mb-4">
                <div class="card-header d-flex justify-content-between align-items-center">
                   <h5 class="mb-0">
@@ -321,13 +339,25 @@
                          $sudahLewatBatas = $now->gt($batasMaksimalPulang);
                      }
                   @endphp
+                  @if ($sedangIzin ?? false)
+                     <div class="alert alert-info d-flex align-items-center mb-3" role="alert">
+                        <i class="ri-information-line me-2"></i>
+                        <div>
+                           Anda sedang <strong>{{ $sedangIzin->jenisIzin->nama ?? 'cuti/izin' }}</strong>
+                           ({{ $sedangIzin->tgl_mulai->format('d/m/Y') }} &ndash; {{ $sedangIzin->tgl_selesai->format('d/m/Y') }}).
+                           Anda sedang cuti/izin hari ini, jadi absensi tidak diperlukan.
+                        </div>
+                     </div>
+                  @endif
                   <div class="row g-3">
                      <div class="col-6">
                         <button type="button" class="btn btn-success btn-lg w-100" id="btn-absen-masuk"
-                           @if ($absensiHariIni && $absensiHariIni->jam_masuk) disabled @endif>
+                           @if (($absensiHariIni && $absensiHariIni->jam_masuk) || ($absenDitutup ?? false) || ($sedangIzin ?? false)) disabled @endif>
                            <i class="ri-login-box-line me-2"></i>
                            @if ($absensiHariIni && $absensiHariIni->jam_masuk)
                               Masuk: {{ $absensiHariIni->jam_masuk->format('H:i') }}
+                           @elseif ($absenDitutup ?? false)
+                              Absen Ditutup
                            @else
                               Absen Masuk
                            @endif
@@ -335,7 +365,7 @@
                      </div>
                      <div class="col-6">
                         <button type="button" class="btn btn-danger btn-lg w-100" id="btn-absen-pulang"
-                           data-target-pulang="{{ $targetJamPulang }}" @if (!$absensiHariIni || !$absensiHariIni->jam_masuk || $absensiHariIni->jam_pulang || $sudahLewatBatas) disabled @endif>
+                           data-target-pulang="{{ $targetJamPulang }}" @if (!$absensiHariIni || !$absensiHariIni->jam_masuk || $absensiHariIni->jam_pulang || $sudahLewatBatas || ($sedangIzin ?? false)) disabled @endif>
                            <i class="ri-logout-box-line me-2"></i>
                            @if ($absensiHariIni && $absensiHariIni->jam_pulang)
                               Pulang: {{ $absensiHariIni->jam_pulang->format('H:i') }}
@@ -569,6 +599,9 @@
          let currentLatitude = null;
          let currentLongitude = null;
          let locationValid = false;
+         let lastLocationAt = 0;
+         let sedangKirim = false;
+         const LOCATION_STALE_MS = 120000;
 
          // Update clock
          function updateClock() {
@@ -594,6 +627,7 @@
                (position) => {
                   currentLatitude = position.coords.latitude;
                   currentLongitude = position.coords.longitude;
+                  lastLocationAt = Date.now();
                   document.getElementById('input-latitude').value = currentLatitude;
                   document.getElementById('input-longitude').value = currentLongitude;
 
@@ -614,6 +648,15 @@
             );
          }
 
+         function tanganiSesiBerakhir(response) {
+            if (response.status !== 401 && response.status !== 419) {
+               return false;
+            }
+            window.AlertHandler.showError('Sesi Anda berakhir. Halaman akan dialihkan ke login.');
+            setTimeout(() => window.location.href = '{{ route('login') }}', 2000);
+            return true;
+         }
+
          function validateLocation() {
             fetch('{{ route('absensi.validate-location') }}', {
                   method: 'POST',
@@ -627,8 +670,9 @@
                      longitude: currentLongitude
                   })
                })
-               .then(response => response.json())
+               .then(response => tanganiSesiBerakhir(response) ? null : response.json())
                .then(data => {
+                  if (!data) return;
                   if (data.success && data.data.valid) {
                      locationValid = true;
                      updateLocationStatus('valid',
@@ -718,6 +762,38 @@
                return;
             }
 
+            if (sedangKirim) return;
+            sedangKirim = true;
+
+            refreshLocationIfStale().then(() => kirimAbsensi(type, keterangan));
+         }
+
+         // Koordinat dikirim ke server saat absen; segarkan hanya bila sudah basi
+         function refreshLocationIfStale() {
+            if (!navigator.geolocation || Date.now() - lastLocationAt < LOCATION_STALE_MS) {
+               return Promise.resolve();
+            }
+
+            return new Promise((resolve) => {
+               navigator.geolocation.getCurrentPosition(
+                  (position) => {
+                     currentLatitude = position.coords.latitude;
+                     currentLongitude = position.coords.longitude;
+                     lastLocationAt = Date.now();
+                     document.getElementById('input-latitude').value = currentLatitude;
+                     document.getElementById('input-longitude').value = currentLongitude;
+                     resolve();
+                  },
+                  () => resolve(), {
+                     enableHighAccuracy: true,
+                     timeout: 8000,
+                     maximumAge: 30000
+                  }
+               );
+            });
+         }
+
+         function kirimAbsensi(type, keterangan) {
             const formData = new FormData();
             formData.append('foto', capturedBlob, 'foto.jpg');
             formData.append('latitude', currentLatitude);
@@ -743,12 +819,14 @@
                      'Accept': 'application/json'
                   }
                })
-               .then(response => response.json())
+               .then(response => tanganiSesiBerakhir(response) ? null : response.json())
                .then(data => {
+                  if (!data) return;
                   window.AlertHandler.handle(data);
                   if (data.success) {
                      setTimeout(() => window.location.reload(), 1500);
                   } else {
+                     sedangKirim = false;
                      btn.disabled = false;
                      btn.innerHTML = type === 'masuk' ? '<i class="ri-login-box-line me-2"></i>Absen Masuk' :
                         '<i class="ri-logout-box-line me-2"></i>Absen Pulang';
@@ -756,6 +834,7 @@
                })
                .catch(error => {
                   window.AlertHandler.showError('Terjadi kesalahan. Silakan coba lagi.');
+                  sedangKirim = false;
                   btn.disabled = false;
                });
          }
@@ -797,8 +876,17 @@
          // Initialize
          getLocation();
 
-         // Refresh location every 30 seconds
-         setInterval(getLocation, 30000);
+         // Segarkan lokasi hanya saat tab kembali aktif dan data sudah basi (bukan polling)
+         document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && Date.now() - lastLocationAt > LOCATION_STALE_MS) {
+               getLocation();
+            }
+         });
+
+         // Ketuk status lokasi untuk memperbarui secara manual
+         locationStatus.addEventListener('click', getLocation);
+         locationStatus.style.cursor = 'pointer';
+         locationStatus.title = 'Ketuk untuk memperbarui lokasi';
       });
    </script>
 @endsection

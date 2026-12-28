@@ -2,68 +2,94 @@
 
 namespace App\Services;
 
+use App\Jobs\SendTelegramNotification;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 class TelegramService
 {
     protected string $token;
+
     protected string $chatId;
+
+    protected string $absensiChatId;
+
+    protected string $logistikChatId;
+
     protected bool $enabled;
 
     public function __construct()
     {
         $this->token = config('services.telegram.token', '');
         $this->chatId = config('services.telegram.chat_id', '');
-        $this->enabled = !empty($this->token) && !empty($this->chatId);
+        $this->absensiChatId = config('services.telegram.absensi_chat_id', '') ?: $this->chatId;
+        $this->logistikChatId = config('services.telegram.logistik_chat_id', '') ?: $this->chatId;
+        $this->enabled = ! empty($this->token) && ! empty($this->chatId);
+    }
+
+    /**
+     * Base HTTP client for all Telegram API calls.
+     *
+     * force_ip_resolve v4: api.telegram.org publishes an IPv6 (AAAA) record,
+     * but many networks here resolve it without an actual IPv6 route — cURL
+     * then tries IPv6 first and dies with a connect timeout (error 28).
+     * Forcing IPv4 skips that entirely. retry(): one automatic retry after
+     * 500ms for transient network hiccups; throw:false keeps the existing
+     * "check successful(), never throw" flow of every caller intact.
+     */
+    protected function http(): PendingRequest
+    {
+        return Http::withOptions(['force_ip_resolve' => 'v4'])
+            ->retry(2, 500, throw: false)
+            ->timeout(15)
+            ->connectTimeout(5);
     }
 
     /**
      * Send message to Telegram
-     * 
-     * @param string $message
-     * @param string|null $parseMode HTML or MarkdownV2
-     * @return bool
+     *
+     * @param  string|null  $parseMode  HTML or MarkdownV2
      */
     public function sendMessage(string $message, ?string $parseMode = 'HTML', ?string $chatId = null): bool
     {
-        if (!$this->enabled) {
+        if (! $this->enabled) {
             return false;
         }
 
         $targetChatId = $chatId ?? $this->chatId;
 
         try {
-            $response = Http::post("https://api.telegram.org/bot{$this->token}/sendMessage", [
+            $response = $this->http()->post("https://api.telegram.org/bot{$this->token}/sendMessage", [
                 'chat_id' => $targetChatId,
                 'text' => $message,
                 'parse_mode' => $parseMode,
             ]);
 
-            if (!$response->successful()) {
-                Log::error('Telegram API Error (sendMessage): ' . $response->body());
+            if (! $response->successful()) {
+                Log::error('Telegram API Error (sendMessage): '.$response->body());
+
                 return false;
             }
 
             return true;
         } catch (\Exception $e) {
-            Log::error('Telegram Service Exception (sendMessage): ' . $e->getMessage());
+            Log::error('Telegram Service Exception (sendMessage): '.$e->getMessage());
+
             return false;
         }
     }
 
     /**
      * Send photo to Telegram
-     * 
-     * @param string $photoPath Absolute path or URL
-     * @param string $caption
-     * @param string|null $parseMode HTML or MarkdownV2
-     * @param string|null $chatId
-     * @return bool
+     *
+     * @param  string  $photoPath  Absolute path or URL
+     * @param  string|null  $parseMode  HTML or MarkdownV2
      */
     public function sendPhoto(string $photoPath, string $caption = '', ?string $parseMode = 'HTML', ?string $chatId = null): bool
     {
-        if (!$this->enabled) {
+        if (! $this->enabled) {
             return false;
         }
 
@@ -71,14 +97,15 @@ class TelegramService
 
         try {
             // Build the request
-            $pendingRequest = Http::asMultipart();
-            
+            $pendingRequest = $this->http()->asMultipart()->timeout(20);
+
             // If it's a local file path and exists
-            if (!empty($photoPath) && file_exists($photoPath)) {
+            if (! empty($photoPath) && file_exists($photoPath)) {
                 $fileContents = @file_get_contents($photoPath);
                 if ($fileContents === false) {
-                     Log::warning("Telegram Service: Failed to read photo file at {$photoPath}");
-                     return false;
+                    Log::warning("Telegram Service: Failed to read photo file at {$photoPath}");
+
+                    return false;
                 }
                 $pendingRequest->attach('photo', $fileContents, basename($photoPath));
             } else {
@@ -88,6 +115,7 @@ class TelegramService
                     return $this->sendMessageWithPhotoUrl($photoPath, $caption, $parseMode, $targetChatId);
                 }
                 Log::warning("Telegram Service: Photo path is neither a valid file nor a URL: {$photoPath}");
+
                 return false;
             }
 
@@ -97,14 +125,16 @@ class TelegramService
                 'parse_mode' => $parseMode,
             ]);
 
-            if (!$response->successful()) {
-                Log::error('Telegram API Error (sendPhoto): ' . $response->status() . ' - ' . $response->body());
+            if (! $response->successful()) {
+                Log::error('Telegram API Error (sendPhoto): '.$response->status().' - '.$response->body());
+
                 return false;
             }
 
             return true;
         } catch (\Exception $e) {
-            Log::error('Telegram Service Exception (sendPhoto): ' . $e->getMessage());
+            Log::error('Telegram Service Exception (sendPhoto): '.$e->getMessage());
+
             return false;
         }
     }
@@ -116,16 +146,21 @@ class TelegramService
     {
         $targetChatId = $chatId ?? $this->chatId;
         try {
-            $response = Http::post("https://api.telegram.org/bot{$this->token}/sendPhoto", [
+            $response = $this->http()->timeout(20)->post("https://api.telegram.org/bot{$this->token}/sendPhoto", [
                 'chat_id' => $targetChatId,
                 'photo' => $url,
                 'caption' => $caption,
                 'parse_mode' => $parseMode,
             ]);
 
+            if (! $response->successful()) {
+                $this->safeLog('error', 'Telegram API Error (sendPhotoUrl): '.$response->status().' - '.$response->body());
+            }
+
             return $response->successful();
         } catch (\Exception $e) {
-            $this->safeLog('error', 'Telegram Service Exception (sendPhotoUrl): ' . $e->getMessage());
+            $this->safeLog('error', 'Telegram Service Exception (sendPhotoUrl): '.$e->getMessage());
+
             return false;
         }
     }
@@ -135,32 +170,34 @@ class TelegramService
      */
     public function sendMessageWithKeyboard(string $message, array $keyboard, ?string $parseMode = 'HTML', ?string $chatId = null): bool
     {
-        if (!$this->enabled) {
+        if (! $this->enabled) {
             return false;
         }
 
         $targetChatId = $chatId ?? $this->chatId;
 
         try {
-            $response = Http::post("https://api.telegram.org/bot{$this->token}/sendMessage", [
+            $response = $this->http()->post("https://api.telegram.org/bot{$this->token}/sendMessage", [
                 'chat_id' => $targetChatId,
                 'text' => $message,
                 'parse_mode' => $parseMode,
                 'reply_markup' => [
                     'keyboard' => $keyboard,
                     'resize_keyboard' => true,
-                    'one_time_keyboard' => false
-                ]
+                    'one_time_keyboard' => false,
+                ],
             ]);
 
-            if (!$response->successful()) {
-                $this->safeLog('error', 'Telegram API Error (keyboard): ' . $response->body());
+            if (! $response->successful()) {
+                $this->safeLog('error', 'Telegram API Error (keyboard): '.$response->body());
+
                 return false;
             }
 
             return true;
         } catch (\Exception $e) {
-            $this->safeLog('error', 'Telegram Service Exception (keyboard): ' . $e->getMessage());
+            $this->safeLog('error', 'Telegram Service Exception (keyboard): '.$e->getMessage());
+
             return false;
         }
     }
@@ -170,30 +207,32 @@ class TelegramService
      */
     public function sendMessageWithInlineKeyboard(string $message, array $inlineKeyboard, ?string $parseMode = 'HTML', ?string $chatId = null): bool
     {
-        if (!$this->enabled) {
+        if (! $this->enabled) {
             return false;
         }
 
         $targetChatId = $chatId ?? $this->chatId;
 
         try {
-            $response = Http::post("https://api.telegram.org/bot{$this->token}/sendMessage", [
+            $response = $this->http()->post("https://api.telegram.org/bot{$this->token}/sendMessage", [
                 'chat_id' => $targetChatId,
                 'text' => $message,
                 'parse_mode' => $parseMode,
                 'reply_markup' => [
-                    'inline_keyboard' => $inlineKeyboard
-                ]
+                    'inline_keyboard' => $inlineKeyboard,
+                ],
             ]);
 
-            if (!$response->successful()) {
-                $this->safeLog('error', 'Telegram API Error (inline_keyboard): ' . $response->body());
+            if (! $response->successful()) {
+                $this->safeLog('error', 'Telegram API Error (inline_keyboard): '.$response->body());
+
                 return false;
             }
 
             return true;
         } catch (\Exception $e) {
-            $this->safeLog('error', 'Telegram Service Exception (inline_keyboard): ' . $e->getMessage());
+            $this->safeLog('error', 'Telegram Service Exception (inline_keyboard): '.$e->getMessage());
+
             return false;
         }
     }
@@ -213,19 +252,29 @@ class TelegramService
     /**
      * Metode NOTIFIKASI UMUM (Gampang dipakai)
      * Gunakan ini untuk kirim pesan kustom tambahan nanti.
-     * 
+     *
      * Cara Pakai di Controller/Service:
      * app(\App\Services\TelegramService::class)->notify("JUDUL PESAN", [
      *     "Nama" => "Budi",
      *     "Aksi" => "Melakukan Sesuatu"
      * ], "🚀");
-     * 
-     * @param string $title Judul Pesan (Bold)
-     * @param array $details Array Key => Value untuk isi detail
-     * @param string $icon Emoji untuk ikon depan judul
-     * @param string|null $photoPath Path foto (opsional)
+     *
+     * @param  string  $title  Judul Pesan (Bold)
+     * @param  array  $details  Array Key => Value untuk isi detail
+     * @param  string  $icon  Emoji untuk ikon depan judul
+     * @param  string|null  $photoPath  Path foto (opsional)
+     * @param  string|null  $chatId  Override tujuan chat (default: chat umum)
      */
-    public function notify(string $title, array $details, string $icon = 'ℹ️', ?string $photoPath = null): void
+    public function notify(string $title, array $details, string $icon = 'ℹ️', ?string $photoPath = null, ?string $chatId = null): void
+    {
+        SendTelegramNotification::dispatch($title, $details, $icon, $photoPath, $chatId);
+    }
+
+    /**
+     * Actual send logic, executed inside the queued job (see SendTelegramNotification).
+     * Kept public so the job can call it without depending on notify()'s dispatch step.
+     */
+    public function sendNotificationNow(string $title, array $details, string $icon = 'ℹ️', ?string $photoPath = null, ?string $chatId = null): void
     {
         $message = "<b>{$icon} {$title}</b>\n\n";
         foreach ($details as $label => $value) {
@@ -235,17 +284,17 @@ class TelegramService
         $sent = false;
         try {
             if ($photoPath) {
-                $sent = $this->sendPhoto($photoPath, $message);
-                if (!$sent) {
-                    $this->safeLog('info', "Telegram Service: Photo notification failed, falling back to text.");
+                $sent = $this->sendPhoto($photoPath, $message, 'HTML', $chatId);
+                if (! $sent) {
+                    $this->safeLog('info', 'Telegram Service: Photo notification failed, falling back to text.');
                 }
             }
         } catch (\Exception $e) {
-            $this->safeLog('error', "Telegram Service: Error in photo part: " . $e->getMessage());
+            $this->safeLog('error', 'Telegram Service: Error in photo part: '.$e->getMessage());
         }
 
-        if (!$sent) {
-            $this->sendMessage($message);
+        if (! $sent) {
+            $this->sendMessage($message, 'HTML', $chatId);
         }
     }
 
@@ -261,18 +310,17 @@ class TelegramService
 
         $photoPath = null;
         if ($absensi->foto_masuk) {
-            $root = config('filesystems.disks.public.root');
-            $photoPath = rtrim($root, '/') . '/' . ltrim($absensi->foto_masuk, '/');
+            $photoPath = Storage::disk('public')->url($absensi->foto_masuk);
         }
 
-        $this->notify("ABSEN MASUK", [
+        $this->notify('ABSEN MASUK', [
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
             'Divisi' => ($pegawai->divisi->nama ?? '-'),
-            'Shift' => ($shift->nama ?? '-') . " (" . ($shift->jam_masuk->format('H:i') ?? '-') . ")",
+            'Shift' => ($shift->nama ?? '-').' ('.($shift->jam_masuk->format('H:i') ?? '-').')',
             'Waktu Absen' => $time,
             'Status' => $status,
-            'Lokasi' => $absensi->lokasi_masuk
-        ], '✅', $photoPath);
+            'Lokasi' => $absensi->lokasi_masuk,
+        ], '✅', $photoPath, $this->absensiChatId);
     }
 
     /**
@@ -287,23 +335,22 @@ class TelegramService
 
         $photoPath = null;
         if ($absensi->foto_pulang) {
-            $root = config('filesystems.disks.public.root');
-            $photoPath = rtrim($root, '/') . '/' . ltrim($absensi->foto_pulang, '/');
+            $photoPath = Storage::disk('public')->url($absensi->foto_pulang);
         }
 
         $details = [
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
             'Divisi' => ($pegawai->divisi->nama ?? '-'),
-            'Shift' => ($shift->nama ?? '-') . " (" . ($shift->jam_pulang->format('H:i') ?? '-') . ")",
+            'Shift' => ($shift->nama ?? '-').' ('.($shift->jam_pulang->format('H:i') ?? '-').')',
             'Waktu Pulang' => $time,
-            'Lokasi' => $absensi->lokasi_pulang
+            'Lokasi' => $absensi->lokasi_pulang,
         ];
 
         if ($keterangan != '-') {
             $details['Keterangan'] = $keterangan;
         }
 
-        $this->notify("ABSEN PULANG", $details, '🚩', $photoPath);
+        $this->notify('ABSEN PULANG', $details, '🚩', $photoPath, $this->absensiChatId);
     }
 
     /**
@@ -314,12 +361,12 @@ class TelegramService
         $pegawai = $izin->pegawai;
         $jenisIzin = $izin->jenisIzin;
 
-        $this->notify("PENGAJUAN IZIN BARU", [
+        $this->notify('PENGAJUAN IZIN BARU', [
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
             'Jenis' => ($jenisIzin->nama ?? '-'),
-            'Tanggal' => $izin->tgl_mulai->format('d/m/Y') . ($izin->tgl_mulai != $izin->tgl_selesai ? " s/d " . $izin->tgl_selesai->format('d/m/Y') : ""),
+            'Tanggal' => $izin->tgl_mulai->format('d/m/Y').($izin->tgl_mulai != $izin->tgl_selesai ? ' s/d '.$izin->tgl_selesai->format('d/m/Y') : ''),
             'Alasan' => $izin->alasan,
-            'Status' => 'Menunggu Persetujuan'
+            'Status' => 'Menunggu Persetujuan',
         ], '📝');
     }
 
@@ -331,14 +378,38 @@ class TelegramService
         $pegawai = $izin->pegawai;
         $status = $izin->status_approval; // Assuming 'Approved' or 'Rejected'
         $icon = $status == 'Approved' ? '✅' : '❌';
-        $title = "PENGEMBALIAN IZIN (" . strtoupper($status) . ")";
+        $title = 'PENGEMBALIAN IZIN ('.strtoupper($status).')';
 
         $this->notify($title, [
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
             'Jenis' => ($izin->jenisIzin->nama ?? '-'),
-            'Tanggal' => $izin->tgl_mulai->format('d/m/Y') . ($izin->tgl_mulai != $izin->tgl_selesai ? " s/d " . $izin->tgl_selesai->format('d/m/Y') : ""),
+            'Tanggal' => $izin->tgl_mulai->format('d/m/Y').($izin->tgl_mulai != $izin->tgl_selesai ? ' s/d '.$izin->tgl_selesai->format('d/m/Y') : ''),
             'Status' => $status,
-            'Catatan Admin' => $izin->catatan_admin ?? '-'
+            'Catatan Admin' => $izin->catatan_admin ?? '-',
         ], $icon);
+    }
+
+    /**
+     * Formatting message for Delivery Order Completed
+     */
+    public function notifyDeliveryCompleted($do): void
+    {
+        $salesOrder = $do->salesOrder;
+        $customerName = $salesOrder->customer_name ?? '-';
+        $courierName = $do->assignedTo->name ?? '-';
+        $receivedBy = $do->received_by_name ?? '-';
+
+        $photoPath = null;
+        if ($do->proof_photo) {
+            $photoPath = Storage::disk('public')->path($do->proof_photo);
+        }
+
+        $this->notify('DELIVERY ORDER SELESAI', [
+            'No. DO' => $do->do_number,
+            'Customer' => $customerName,
+            'Kurir' => $courierName,
+            'Diterima Oleh' => $receivedBy,
+            'Waktu Selesai' => $do->delivered_at ? $do->delivered_at->format('d/m/Y H:i') : now()->format('d/m/Y H:i'),
+        ], '📦', $photoPath, $this->logistikChatId);
     }
 }

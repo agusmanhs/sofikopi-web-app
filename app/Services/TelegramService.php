@@ -299,6 +299,21 @@ class TelegramService
     }
 
     /**
+     * Foto absen dikirim sebagai file lokal agar Telegram tidak perlu mengunduhnya
+     * dari situs ini. URL publik hanya cadangan jika file tidak ada di disk.
+     */
+    protected function resolveFotoAbsen(?string $foto): ?string
+    {
+        if (! $foto) {
+            return null;
+        }
+
+        $disk = Storage::disk('public');
+
+        return $disk->exists($foto) ? $disk->path($foto) : $disk->url($foto);
+    }
+
+    /**
      * Formatting message for Clock In
      */
     public function notifyAbsenMasuk($absensi): void
@@ -308,10 +323,7 @@ class TelegramService
         $time = $absensi->jam_masuk;
         $status = $absensi->status;
 
-        $photoPath = null;
-        if ($absensi->foto_masuk) {
-            $photoPath = Storage::disk('public')->url($absensi->foto_masuk);
-        }
+        $photoPath = $this->resolveFotoAbsen($absensi->foto_masuk);
 
         $this->notify('ABSEN MASUK', [
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
@@ -333,10 +345,7 @@ class TelegramService
         $time = $absensi->jam_pulang;
         $keterangan = $absensi->keterangan ?? '-';
 
-        $photoPath = null;
-        if ($absensi->foto_pulang) {
-            $photoPath = Storage::disk('public')->url($absensi->foto_pulang);
-        }
+        $photoPath = $this->resolveFotoAbsen($absensi->foto_pulang);
 
         $details = [
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),

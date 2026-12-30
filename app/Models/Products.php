@@ -48,7 +48,7 @@ class Products extends Model
     public function getCoverUrlAttribute()
     {
         if ($this->cover) {
-            return Storage::disk('public')->url($this->cover);
+            return \App\Support\MediaUrl::url($this->cover, 'public');
         }
         return asset('images/sofikopi-store.png');
     }

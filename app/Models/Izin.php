@@ -72,7 +72,7 @@ class Izin extends Model
     public function getFileSuratUrlAttribute()
     {
         if ($this->file_surat) {
-            return Storage::url($this->file_surat);
+            return \App\Support\MediaUrl::url($this->file_surat);
         }
 
         return null;

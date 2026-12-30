@@ -48,7 +48,7 @@
                                 <label class="form-label">Logo Mitra</label>
                                 @if ($currentMitra->logo)
                                 <div class="d-flex align-items-center gap-3 mb-2">
-                                    <img src="{{ Storage::url($currentMitra->logo) }}" alt="Logo mitra saat ini" style="max-width: 120px; max-height: 120px; object-fit: contain;" class="border rounded p-1">
+                                    <img src="{{ \App\Support\MediaUrl::url($currentMitra->logo) }}" alt="Logo mitra saat ini" style="max-width: 120px; max-height: 120px; object-fit: contain;" class="border rounded p-1">
                                     <div class="form-check">
                                         <input class="form-check-input" type="checkbox" name="remove_mitra_logo" value="1" id="removeMitraLogo">
                                         <label class="form-check-label" for="removeMitraLogo">Hapus logo ini</label>
@@ -84,7 +84,7 @@
                                 <label class="form-label">Logo Struk</label>
                                 @if ($setting->receipt_logo_path)
                                 <div class="d-flex align-items-center gap-3 mb-2">
-                                    <img src="{{ Storage::url($setting->receipt_logo_path) }}" alt="Logo saat ini" style="max-width: 120px; max-height: 120px; object-fit: contain;" class="border rounded p-1">
+                                    <img src="{{ \App\Support\MediaUrl::url($setting->receipt_logo_path) }}" alt="Logo saat ini" style="max-width: 120px; max-height: 120px; object-fit: contain;" class="border rounded p-1">
                                     <div class="form-check">
                                         <input class="form-check-input" type="checkbox" name="remove_logo" value="1" id="removeLogo">
                                         <label class="form-check-label" for="removeLogo">Hapus logo ini</label>

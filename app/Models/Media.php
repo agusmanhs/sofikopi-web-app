@@ -38,6 +38,10 @@ class Media extends Model
      */
     public function getUrlAttribute(): string
     {
+        if ($this->disk === 'public' && \App\Support\MediaUrl::isRemote()) {
+            return \App\Support\MediaUrl::url($this->path, 'public');
+        }
+
         return Storage::disk($this->disk)->url($this->path);
     }
 

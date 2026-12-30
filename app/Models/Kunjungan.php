@@ -41,7 +41,9 @@ class Kunjungan extends Model
     public function getFotoUrlAttribute()
     {
         if ($this->foto_kunjungan) {
-            return asset('storage/' . $this->foto_kunjungan);
+            return \App\Support\MediaUrl::isRemote()
+                ? \App\Support\MediaUrl::url($this->foto_kunjungan, 'public')
+                : asset('storage/' . $this->foto_kunjungan);
         }
         return null;
     }

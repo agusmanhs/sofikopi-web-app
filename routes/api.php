@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\UserApiController;
 use App\Http\Controllers\Api\AuthApiController;
 use App\Http\Controllers\Api\AbsensiApiController;
+use App\Http\Controllers\Api\RekapAbsensiApiController;
 use App\Http\Controllers\TelegramWebhookController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -20,6 +21,12 @@ Route::middleware(['auth:sanctum', 'not.mitra'])->group(function () {
         Route::get('/statistik', [AbsensiApiController::class, 'statistik']);
         Route::post('/masuk', [AbsensiApiController::class, 'masuk']);
         Route::post('/pulang', [AbsensiApiController::class, 'pulang']);
+
+        // Rekap semua pegawai: hak akses sama dengan halaman rekap di web
+        Route::prefix('rekap')->name('api.absensi.rekap.')->middleware('check.permission:absensi.rekap')->group(function () {
+            Route::get('/', [RekapAbsensiApiController::class, 'index'])->name('index');
+            Route::get('/{pegawai}', [RekapAbsensiApiController::class, 'show'])->whereNumber('pegawai')->name('show');
+        });
     });
 
     // Izin Routes

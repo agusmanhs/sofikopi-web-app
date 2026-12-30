@@ -28,10 +28,12 @@ Route::middleware(['auth:sanctum', 'not.mitra'])->group(function () {
         Route::get('/', [\App\Http\Controllers\Api\IzinApiController::class, 'index']);
         Route::post('/', [\App\Http\Controllers\Api\IzinApiController::class, 'store']);
         Route::delete('/{id}', [\App\Http\Controllers\Api\IzinApiController::class, 'cancel']);
-        // Admin routes
-        Route::get('/admin/list', [\App\Http\Controllers\Api\IzinApiController::class, 'adminIndex']);
-        Route::post('/admin/{id}/approve', [\App\Http\Controllers\Api\IzinApiController::class, 'approve']);
-        Route::post('/admin/{id}/reject', [\App\Http\Controllers\Api\IzinApiController::class, 'reject']);
+        // Admin routes. Nama route wajib ada: CheckPermission memetakan segmen terakhirnya ke aksi CRUD.
+        Route::prefix('admin')->name('api.izin.admin.')->middleware('check.permission:izin.admin')->group(function () {
+            Route::get('/list', [\App\Http\Controllers\Api\IzinApiController::class, 'adminIndex'])->name('index');
+            Route::post('/{id}/approve', [\App\Http\Controllers\Api\IzinApiController::class, 'approve'])->name('approve');
+            Route::post('/{id}/reject', [\App\Http\Controllers\Api\IzinApiController::class, 'reject'])->name('reject');
+        });
     });
 
     // Profile Routes
@@ -48,9 +50,9 @@ Route::middleware(['auth:sanctum', 'not.mitra'])->group(function () {
 });
 
 // User API Routes
-Route::prefix('users')->middleware(['auth:sanctum', 'not.mitra'])->group(function () {
-    Route::get('/', [UserApiController::class, 'index']);
-    Route::get('/{id}', [UserApiController::class, 'show']);
+Route::prefix('users')->name('api.users.')->middleware(['auth:sanctum', 'not.mitra', 'check.permission:user.index'])->group(function () {
+    Route::get('/', [UserApiController::class, 'index'])->name('index');
+    Route::get('/{id}', [UserApiController::class, 'show'])->name('show');
 });
 
 // Telegram Webhook

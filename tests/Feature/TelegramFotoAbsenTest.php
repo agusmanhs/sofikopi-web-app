@@ -65,6 +65,17 @@ class TelegramFotoAbsenTest extends TestCase
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/sendMessage'));
     }
 
+    public function test_karakter_khusus_di_alasan_pulang_di_escape(): void
+    {
+        $absensi = $this->absensi('pulang', null);
+        $absensi->keterangan = 'Sakit <demam> & pusing';
+
+        app(TelegramService::class)->notifyAbsenPulang($absensi);
+
+        Http::assertSent(fn (Request $r) => str_contains($r['text'], '<b>Keterangan:</b> Sakit &lt;demam&gt; &amp; pusing')
+            && str_contains($r['text'], '<b>Waktu Pulang:</b>'));
+    }
+
     private function absensi(string $jenis, ?string $foto): Absensi
     {
         $absensi = new Absensi([

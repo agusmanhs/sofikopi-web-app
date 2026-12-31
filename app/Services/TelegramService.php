@@ -300,6 +300,35 @@ class TelegramService
     }
 
     /**
+     * Pesan dikirim dengan parse_mode HTML: teks bebas berisi < atau & (mis. alasan pulang)
+     * membuat Telegram menolak seluruh pesan. Hanya untuk nilai teks biasa, bukan nilai
+     * yang sengaja memuat tag HTML.
+     */
+    protected function escapeDetails(array $details): array
+    {
+        return array_map(fn ($value) => htmlspecialchars((string) $value, ENT_NOQUOTES), $details);
+    }
+
+    /**
+     * Foto absen dikirim sebagai file lokal agar Telegram tidak perlu mengunduhnya
+     * dari situs ini. URL publik hanya cadangan jika file tidak ada di disk.
+     */
+    protected function resolveFotoAbsen(?string $foto): ?string
+    {
+        if (! $foto) {
+            return null;
+        }
+
+        if (MediaUrl::isRemote()) {
+            return MediaUrl::url($foto, 'public');
+        }
+
+        $disk = Storage::disk('public');
+
+        return $disk->exists($foto) ? $disk->path($foto) : $disk->url($foto);
+    }
+
+    /**
      * Formatting message for Clock In
      */
     public function notifyAbsenMasuk($absensi): void
@@ -309,19 +338,16 @@ class TelegramService
         $time = $absensi->jam_masuk;
         $status = $absensi->status;
 
-        $photoPath = null;
-        if ($absensi->foto_masuk) {
-            $photoPath = MediaUrl::url($absensi->foto_masuk, 'public');
-        }
+        $photoPath = $this->resolveFotoAbsen($absensi->foto_masuk);
 
-        $this->notify('ABSEN MASUK', [
+        $this->notify('ABSEN MASUK', $this->escapeDetails([
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
             'Divisi' => ($pegawai->divisi->nama ?? '-'),
             'Shift' => ($shift->nama ?? '-').' ('.($shift->jam_masuk->format('H:i') ?? '-').')',
             'Waktu Absen' => $time,
             'Status' => $status,
             'Lokasi' => $absensi->lokasi_masuk,
-        ], '✅', $photoPath, $this->absensiChatId);
+        ]), '✅', $photoPath, $this->absensiChatId);
     }
 
     /**
@@ -334,10 +360,7 @@ class TelegramService
         $time = $absensi->jam_pulang;
         $keterangan = $absensi->keterangan ?? '-';
 
-        $photoPath = null;
-        if ($absensi->foto_pulang) {
-            $photoPath = MediaUrl::url($absensi->foto_pulang, 'public');
-        }
+        $photoPath = $this->resolveFotoAbsen($absensi->foto_pulang);
 
         $details = [
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
@@ -351,7 +374,7 @@ class TelegramService
             $details['Keterangan'] = $keterangan;
         }
 
-        $this->notify('ABSEN PULANG', $details, '🚩', $photoPath, $this->absensiChatId);
+        $this->notify('ABSEN PULANG', $this->escapeDetails($details), '🚩', $photoPath, $this->absensiChatId);
     }
 
     /**
@@ -362,13 +385,13 @@ class TelegramService
         $pegawai = $izin->pegawai;
         $jenisIzin = $izin->jenisIzin;
 
-        $this->notify('PENGAJUAN IZIN BARU', [
+        $this->notify('PENGAJUAN IZIN BARU', $this->escapeDetails([
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
             'Jenis' => ($jenisIzin->nama ?? '-'),
             'Tanggal' => $izin->tgl_mulai->format('d/m/Y').($izin->tgl_mulai != $izin->tgl_selesai ? ' s/d '.$izin->tgl_selesai->format('d/m/Y') : ''),
             'Alasan' => $izin->alasan,
             'Status' => 'Menunggu Persetujuan',
-        ], '📝');
+        ]), '📝');
     }
 
     /**
@@ -381,13 +404,13 @@ class TelegramService
         $icon = $status == 'Approved' ? '✅' : '❌';
         $title = 'PENGEMBALIAN IZIN ('.strtoupper($status).')';
 
-        $this->notify($title, [
+        $this->notify($title, $this->escapeDetails([
             'Nama' => ($pegawai->nama_lengkap ?? $pegawai->nama ?? '-'),
             'Jenis' => ($izin->jenisIzin->nama ?? '-'),
             'Tanggal' => $izin->tgl_mulai->format('d/m/Y').($izin->tgl_mulai != $izin->tgl_selesai ? ' s/d '.$izin->tgl_selesai->format('d/m/Y') : ''),
             'Status' => $status,
             'Catatan Admin' => $izin->catatan_admin ?? '-',
-        ], $icon);
+        ]), $icon);
     }
 
     /**
@@ -407,12 +430,12 @@ class TelegramService
                 : Storage::disk('public')->path($do->proof_photo);
         }
 
-        $this->notify('DELIVERY ORDER SELESAI', [
+        $this->notify('DELIVERY ORDER SELESAI', $this->escapeDetails([
             'No. DO' => $do->do_number,
             'Customer' => $customerName,
             'Kurir' => $courierName,
             'Diterima Oleh' => $receivedBy,
             'Waktu Selesai' => $do->delivered_at ? $do->delivered_at->format('d/m/Y H:i') : now()->format('d/m/Y H:i'),
-        ], '📦', $photoPath, $this->logistikChatId);
+        ]), '📦', $photoPath, $this->logistikChatId);
     }
 }

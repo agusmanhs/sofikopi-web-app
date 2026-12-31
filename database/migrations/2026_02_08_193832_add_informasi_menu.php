@@ -28,23 +28,23 @@ return new class extends Migration
         // not by a migration — so an unconditional insert violates the
         // role_menu -> roles foreign key.
         foreach ([1, 2] as $roleId) {
-            if (!\Illuminate\Support\Facades\DB::table('roles')->where('id', $roleId)->exists()) {
-                continue;
+            // Cek apakah Role ID ada sebelum melakukan insert
+            if (\Illuminate\Support\Facades\DB::table('roles')->where('id', $roleId)->exists()) {
+                \Illuminate\Support\Facades\DB::table('role_menu')->insert([
+                    'role_id' => $roleId,
+                    'menu_id' => $menu->id,
+                    'can_create' => true,
+                    'can_read' => true,
+                    'can_update' => true,
+                    'can_delete' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
             }
-
-            \Illuminate\Support\Facades\DB::table('role_menu')->insert([
-                'role_id' => $roleId,
-                'menu_id' => $menu->id,
-                'can_create' => true,
-                'can_read' => true,
-                'can_update' => true,
-                'can_delete' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
         }
 
-        // Role 3 (User) only read access.
+        // Role 3 (User) only read access
+        // Cek apakah Role ID 3 ada sebelum melakukan insert
         if (\Illuminate\Support\Facades\DB::table('roles')->where('id', 3)->exists()) {
             \Illuminate\Support\Facades\DB::table('role_menu')->insert([
                 'role_id' => 3,

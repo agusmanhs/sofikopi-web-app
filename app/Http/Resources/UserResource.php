@@ -14,11 +14,34 @@ class UserResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        // Super-admin mendapat semua permission
+        $isSuperAdmin = $this->role?->slug === 'super-admin';
+
+        // Kumpulkan slug menu yang boleh di-read oleh role ini
+        $permissions = $isSuperAdmin
+            ? ['*'] // wildcard: akses semua
+            : ($this->role
+                ? $this->role->menus()
+                    ->wherePivot('can_read', true)
+                    ->pluck('slug')
+                    ->values()
+                    ->toArray()
+                : []);
+
+        // Jumlah izin pending — hanya untuk yang punya akses izin.admin
+        $canManageIzin = $isSuperAdmin || in_array('izin.admin', $permissions);
+        $pendingIzinCount = $canManageIzin
+            ? \App\Models\Izin::where('status_approval', 'Pending')->count()
+            : 0;
+
         $data = [
             'id' => $this->id,
             'name' => $this->name,
             'email' => $this->email,
             'role' => $this->role ? $this->role->name : null,
+            'role_slug' => $this->role ? $this->role->slug : null,
+            'permissions' => $permissions,
+            'pending_izin_count' => $pendingIzinCount,
             'pegawai' => null,
             'absensi_history' => [],
         ];
@@ -31,6 +54,8 @@ class UserResource extends JsonResource
                 'jabatan' => $this->pegawai->jabatan,
                 'divisi' => $this->pegawai->divisi ? $this->pegawai->divisi->nama : null,
                 'kantor' => $this->pegawai->kantor ? $this->pegawai->kantor->nama : null,
+                'no_hp' => $this->pegawai->no_telp,
+                'alamat' => $this->pegawai->alamat,
                 'foto_url' => $this->pegawai->foto_url,
                 'shift' => $this->pegawai->divisi->shifts->where('is_aktif', true)->count() ? [
                     'id' => $this->pegawai->divisi->shifts->where('is_aktif', true)->first()->id,

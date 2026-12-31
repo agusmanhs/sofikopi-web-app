@@ -87,7 +87,7 @@ class AuthApiController extends Controller
             'access_token' => $token,
             'token_type' => 'Bearer',
             'user' => $user,
-            'msg' => 'Barce Bangsat!'
+            'msg' => 'Selamat datang, '.($user->pegawai?->nama_lengkap ?? $user->name).'!',
         ], 'Login successful');
     }
 

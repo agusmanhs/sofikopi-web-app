@@ -40,7 +40,7 @@ class Informasi extends Model
     public function getGambarUrlAttribute()
     {
         if ($this->gambar) {
-            return \Illuminate\Support\Facades\Storage::url($this->gambar);
+            return \App\Support\MediaUrl::url($this->gambar);
         }
         return asset('assets/img/elements/18.png'); // Default placeholder
     }

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Jobs\SendTelegramNotification;
+use App\Support\MediaUrl;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -310,7 +311,7 @@ class TelegramService
 
         $photoPath = null;
         if ($absensi->foto_masuk) {
-            $photoPath = Storage::disk('public')->url($absensi->foto_masuk);
+            $photoPath = MediaUrl::url($absensi->foto_masuk, 'public');
         }
 
         $this->notify('ABSEN MASUK', [
@@ -335,7 +336,7 @@ class TelegramService
 
         $photoPath = null;
         if ($absensi->foto_pulang) {
-            $photoPath = Storage::disk('public')->url($absensi->foto_pulang);
+            $photoPath = MediaUrl::url($absensi->foto_pulang, 'public');
         }
 
         $details = [
@@ -401,7 +402,9 @@ class TelegramService
 
         $photoPath = null;
         if ($do->proof_photo) {
-            $photoPath = Storage::disk('public')->path($do->proof_photo);
+            $photoPath = MediaUrl::isRemote()
+                ? MediaUrl::url($do->proof_photo, 'public')
+                : Storage::disk('public')->path($do->proof_photo);
         }
 
         $this->notify('DELIVERY ORDER SELESAI', [

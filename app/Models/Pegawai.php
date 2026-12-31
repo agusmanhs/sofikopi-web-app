@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
+use App\Support\MediaUrl;
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Storage;
 
 class Pegawai extends Model
 {
@@ -121,7 +121,7 @@ class Pegawai extends Model
     public function getFotoUrlAttribute()
     {
         if ($this->foto) {
-            return Storage::url($this->foto);
+            return MediaUrl::url($this->foto);
         }
 
         return asset('assets/img/avatars/'.($this->gender == 'P' ? '8.png' : '1.png'));

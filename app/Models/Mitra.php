@@ -2,11 +2,11 @@
 
 namespace App\Models;
 
+use App\Support\MediaUrl;
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
-use Illuminate\Support\Facades\Storage;
 
 class Mitra extends Model
 {
@@ -36,7 +36,7 @@ class Mitra extends Model
 
     public function getLogoUrlAttribute(): ?string
     {
-        return $this->logo ? Storage::url($this->logo) : null;
+        return $this->logo ? MediaUrl::url($this->logo) : null;
     }
 
     /**

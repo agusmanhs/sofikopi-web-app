@@ -71,7 +71,7 @@ class Absensi extends Model
     public function getFotoMasukUrlAttribute()
     {
         if ($this->foto_masuk) {
-            return Storage::disk('public')->url($this->foto_masuk);
+            return \App\Support\MediaUrl::url($this->foto_masuk, 'public');
         }
         return null;
     }
@@ -82,7 +82,7 @@ class Absensi extends Model
     public function getFotoPulangUrlAttribute()
     {
         if ($this->foto_pulang) {
-            return Storage::disk('public')->url($this->foto_pulang);
+            return \App\Support\MediaUrl::url($this->foto_pulang, 'public');
         }
         return null;
     }

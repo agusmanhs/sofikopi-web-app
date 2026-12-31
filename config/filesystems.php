@@ -38,7 +38,18 @@ return [
             'report' => false,
         ],
 
-        'public' => [
+        'public' => env('MEDIA_DRIVER') === 's3' ? [
+            'driver' => 's3',
+            'key' => env('R2_ACCESS_KEY_ID'),
+            'secret' => env('R2_SECRET_ACCESS_KEY'),
+            'region' => env('R2_REGION', 'auto'),
+            'bucket' => env('R2_BUCKET'),
+            'endpoint' => env('R2_ENDPOINT'),
+            'use_path_style_endpoint' => true,
+            'visibility' => 'private',
+            'throw' => false,
+            'report' => false,
+        ] : [
             'driver' => 'local',
             'root' => env('STORAGE_PATH') ? env('STORAGE_PATH') . '/app/public' : storage_path('app/public'),
             'url' => env('APP_URL').'/storage',
@@ -80,6 +91,8 @@ return [
     | the locations of the links and the values should be their targets.
     |
     */
+
+    'media_url_ttl' => (int) env('MEDIA_URL_TTL_MINUTES', 30),
 
     'links' => [
         public_path('storage') => env('STORAGE_PATH') ? env('STORAGE_PATH') . '/app/public' : storage_path('app/public'),

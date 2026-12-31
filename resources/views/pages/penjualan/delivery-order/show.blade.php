@@ -204,7 +204,7 @@
                         <div class="col-md-6 text-center">
                             @if($data->proof_photo)
                             <span class="text-muted d-block small mb-2 text-start">Foto Bukti Penerimaan:</span>
-                            <img src="{{ Storage::disk('public')->url($data->proof_photo) }}" alt="Foto Bukti" class="img-fluid rounded border shadow-sm" style="max-height: 200px;">
+                            <img src="{{ \App\Support\MediaUrl::url($data->proof_photo, 'public') }}" alt="Foto Bukti" class="img-fluid rounded border shadow-sm" style="max-height: 200px;">
                             @else
                             <span class="text-muted">Tidak ada foto bukti</span>
                             @endif

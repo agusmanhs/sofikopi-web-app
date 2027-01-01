@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Models\Shift;
 use App\Repositories\IzinRepository;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -240,15 +241,44 @@ class IzinService extends BaseService
             return null;
         }
 
-        $terpakai = Izin::where('pegawai_id', $pegawaiId)
-            ->where('jenis_izin_id', $jenisIzin->id)
+        $izins = $this->izinDalamTahun($pegawaiId, $jenisIzin->id, $tahun, $statuses);
+
+        return max(0, $jenisIzin->kuota_tahunan - $this->totalHari($izins, $tahun));
+    }
+
+    public function ringkasanCuti(int $pegawaiId, int $tahun): ?array
+    {
+        $cuti = JenisIzin::where('kode', 'cuti')->first();
+
+        if (! $cuti?->kuota_tahunan) {
+            return null;
+        }
+
+        $izins = $this->izinDalamTahun($pegawaiId, $cuti->id, $tahun, [Izin::STATUS_PENDING, Izin::STATUS_APPROVED]);
+        $sisa = max(0, $cuti->kuota_tahunan - $this->totalHari($izins, $tahun));
+        $sisaTanpaPending = max(0, $cuti->kuota_tahunan - $this->totalHari($izins->where('status_approval', Izin::STATUS_APPROVED), $tahun));
+
+        return [
+            'kuota' => $cuti->kuota_tahunan,
+            'sisa' => $sisa,
+            'terpakai' => $cuti->kuota_tahunan - $sisa,
+            'menunggu' => $sisaTanpaPending - $sisa,
+        ];
+    }
+
+    protected function izinDalamTahun(int $pegawaiId, int $jenisIzinId, int $tahun, array $statuses): Collection
+    {
+        return Izin::where('pegawai_id', $pegawaiId)
+            ->where('jenis_izin_id', $jenisIzinId)
             ->whereIn('status_approval', $statuses)
             ->whereDate('tgl_mulai', '<=', "{$tahun}-12-31")
             ->whereDate('tgl_selesai', '>=', "{$tahun}-01-01")
-            ->get()
-            ->sum(fn (Izin $izin) => $this->hariDalamTahun($izin->tgl_mulai, $izin->tgl_selesai, $tahun));
+            ->get();
+    }
 
-        return max(0, $jenisIzin->kuota_tahunan - $terpakai);
+    protected function totalHari(Collection $izins, int $tahun): int
+    {
+        return $izins->sum(fn (Izin $izin) => $this->hariDalamTahun($izin->tgl_mulai, $izin->tgl_selesai, $tahun));
     }
 
     /**

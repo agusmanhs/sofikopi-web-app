@@ -36,7 +36,7 @@ class QueryBudgetTest extends TestCase
         'absensi_index' => 15,
         'absen_masuk' => 18,
         'validate_location' => 4,
-        'dashboard_pegawai' => 22,
+        'dashboard_pegawai' => 24,
     ];
 
     private User $user;

@@ -123,15 +123,7 @@ class AbsensiApiController extends Controller
 
         $stat = $this->service->getStatistikPegawai($user->pegawai->id, $bulan, $tahun);
 
-        // Sisa cuti tahunan (kuota 12 hari per tahun kalender)
-        $kuotaCuti = 12;
-        $cutiTahunanId = \App\Models\JenisIzin::where('kode', 'cuti')->value('id');
-        $cutiTerpakai = \App\Models\Izin::where('pegawai_id', $user->pegawai->id)
-            ->where('jenis_izin_id', $cutiTahunanId)
-            ->where('status_approval', 'Approved')
-            ->whereYear('tgl_mulai', $tahun)
-            ->sum('jumlah_hari');
-        $sisaCuti = max(0, $kuotaCuti - (int) $cutiTerpakai);
+        $cuti = app(\App\Services\IzinService::class)->ringkasanCuti($user->pegawai->id, $tahun);
 
         return ResponseHelper::success([
             'bulan' => $bulan,
@@ -143,9 +135,9 @@ class AbsensiApiController extends Controller
             'cepat_pulang' => $stat['cepat_pulang'],
             'alfa' => $stat['alfa'],
             'total_hari_kerja' => $stat['total_hari_kerja'],
-            'kuota_cuti' => $kuotaCuti,
-            'cuti_terpakai' => (int) $cutiTerpakai,
-            'sisa_cuti' => $sisaCuti,
+            'kuota_cuti' => $cuti['kuota'] ?? null,
+            'cuti_terpakai' => $cuti['terpakai'] ?? null,
+            'sisa_cuti' => $cuti['sisa'] ?? null,
         ], 'Statistik absensi berhasil diambil');
     }
 

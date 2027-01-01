@@ -104,6 +104,13 @@ return [
 
     'media_url_ttl' => (int) env('MEDIA_URL_TTL_MINUTES', 30),
 
+    'media_backup' => [
+        'rclone_bin' => env('MEDIA_BACKUP_RCLONE_BIN', 'rclone'),
+        'source' => env('MEDIA_BACKUP_SOURCE', 'r2:sofikopi-media'),
+        'dest' => env('MEDIA_BACKUP_DEST', ''),
+        'timeout' => (int) env('MEDIA_BACKUP_TIMEOUT', 3600),
+    ],
+
     'links' => [
         public_path('storage') => env('STORAGE_PATH') ? env('STORAGE_PATH') . '/app/public' : storage_path('app/public'),
     ],

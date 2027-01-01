@@ -9,6 +9,7 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('media:sync-pending')->everyTenMinutes()->withoutOverlapping();
+Schedule::command('media:backup-copy')->weeklyOn(0, '03:00')->withoutOverlapping()->runInBackground();
 
 // Backup otomatis dinonaktifkan — Admin menjalankan backup manual dari UI
 // Schedule::command('backup:run --only-db')->dailyAt('02:00');

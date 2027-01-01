@@ -13,6 +13,7 @@ use App\Interfaces\Repositories\JadwalKerjaRepositoryInterface;
 use App\Interfaces\Repositories\JenisIzinRepositoryInterface;
 use App\Interfaces\Repositories\KantorRepositoryInterface;
 use App\Interfaces\Repositories\KunjunganRepositoryInterface;
+use App\Interfaces\Repositories\MediaPendingRepositoryInterface;
 use App\Interfaces\Repositories\MenuRepositoryInterface;
 use App\Interfaces\Repositories\MitraCategoryRepositoryInterface;
 use App\Interfaces\Repositories\MitraPos\AkuntansiAccountRepositoryInterface;
@@ -45,6 +46,7 @@ use App\Repositories\JadwalKerjaRepository;
 use App\Repositories\JenisIzinRepository;
 use App\Repositories\KantorRepository;
 use App\Repositories\KunjunganRepository;
+use App\Repositories\MediaPendingRepository;
 use App\Repositories\MenuRepository;
 use App\Repositories\MitraCategoryRepository;
 use App\Repositories\MitraPos\AkuntansiAccountRepository;
@@ -68,6 +70,7 @@ use App\Repositories\UserRepository;
 use App\Services\MitraPos\MitraContext;
 use App\Services\RoleAccessCache;
 use App\Services\SettingService;
+use App\Support\Filesystem\FailoverFilesystemAdapter;
 use Google\Client;
 use Google\Service\Drive;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -166,6 +169,11 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(
             KunjunganRepositoryInterface::class,
             KunjunganRepository::class
+        );
+
+        $this->app->bind(
+            MediaPendingRepositoryInterface::class,
+            MediaPendingRepository::class
         );
 
         // Produksi Module Repository
@@ -294,6 +302,12 @@ class AppServiceProvider extends ServiceProvider
                 'documentation' => 'https://demos.pixinvent.com/materialize-html-admin-template/documentation/',
             ],
         ]);
+
+        Storage::extend('failover', function ($app, $config) {
+            $s3 = Storage::build(['driver' => 's3'] + $config);
+
+            return new FailoverFilesystemAdapter($s3->getDriver(), $s3->getAdapter(), $config, $s3->getClient());
+        });
 
         // Register Google Drive Storage Driver
         try {

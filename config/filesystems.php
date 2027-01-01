@@ -39,7 +39,8 @@ return [
         ],
 
         'public' => env('MEDIA_DRIVER') === 's3' ? [
-            'driver' => 's3',
+            'driver' => 'failover',
+            'fallback' => 'local-public',
             'key' => env('R2_ACCESS_KEY_ID'),
             'secret' => env('R2_SECRET_ACCESS_KEY'),
             'region' => env('R2_REGION', 'auto'),
@@ -50,6 +51,15 @@ return [
             'throw' => false,
             'report' => false,
         ] : [
+            'driver' => 'local',
+            'root' => env('STORAGE_PATH') ? env('STORAGE_PATH') . '/app/public' : storage_path('app/public'),
+            'url' => env('APP_URL').'/storage',
+            'visibility' => 'public',
+            'throw' => false,
+            'report' => false,
+        ],
+
+        'local-public' => [
             'driver' => 'local',
             'root' => env('STORAGE_PATH') ? env('STORAGE_PATH') . '/app/public' : storage_path('app/public'),
             'url' => env('APP_URL').'/storage',

@@ -282,7 +282,7 @@ class MediaUrlTest extends TestCase
     {
         $disk = $this->loadFilesystemsConfig('s3')['disks']['public'];
 
-        $this->assertSame('s3', $disk['driver']);
+        $this->assertSame('failover', $disk['driver']);
         $this->assertSame('private', $disk['visibility']);
     }
 

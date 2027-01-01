@@ -152,6 +152,15 @@
                         <span class="fw-bold">{{ $pegawai->divisi->shifts->where('is_aktif', true)->count() }} Shift</span>
                         <small class="opacity-75 ms-1">(Fleksibel)</small>
                      </div>
+                     @if ($sisaCuti)
+                        <a href="{{ route('izin.create') }}" class="glass-badge shadow-sm text-decoration-none">
+                           <i class="ri-calendar-check-line me-1"></i>
+                           Sisa cuti {{ $tahun }}: <span class="fw-bold">{{ $sisaCuti['sisa'] }}</span> dari {{ $sisaCuti['kuota'] }} hari
+                           @if ($sisaCuti['menunggu'] > 0)
+                              <small class="opacity-75 ms-1">· {{ $sisaCuti['menunggu'] }} menunggu</small>
+                           @endif
+                        </a>
+                     @endif
                      @php
                         $hariLibur = \App\Models\HariLibur::whereDate('tanggal', today())->first();
                         if ($hariLibur && ! $hariLibur->berlakuUntukDivisi($pegawai->divisi_id)) {

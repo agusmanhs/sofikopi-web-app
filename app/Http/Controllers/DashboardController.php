@@ -97,6 +97,7 @@ class DashboardController extends Controller
         $absensiHariIni = $historyAbsensi->filter(fn ($absen) => $absen->tanggal->isToday())->sortBy('id')->first();
         $statistik = $this->absensiService->getStatistikPegawai($pegawai->id, $bulan, $tahun, $pegawai, $historyAbsensi);
         $informasis = $this->informasiService->getLatest(5);
+        $sisaCuti = app(IzinService::class)->ringkasanCuti($pegawai->id, $tahun);
 
         // Jadwal Absen: resolusi jadwal (override/pola mingguan) pegawai untuk hari ini.
         // Jika pegawai belum punya jadwal sama sekali, dashboard tetap tampil daftar shift bebas (perilaku lama).
@@ -111,7 +112,9 @@ class DashboardController extends Controller
             'statistik',
             'informasis',
             'hasSchedule',
-            'scheduledShift'
+            'scheduledShift',
+            'sisaCuti',
+            'tahun'
         ));
     }
 }

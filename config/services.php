@@ -45,4 +45,8 @@ return [
         'error_chat_id' => env('TELEGRAM_ERROR_CHAT_ID', '-5232586927'),
     ],
 
+    'hari_libur' => [
+        'url' => env('HARI_LIBUR_API_URL', 'https://app.opica.id/api-libur/api'),
+    ],
+
 ];
